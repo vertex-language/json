@@ -8,7 +8,11 @@ import { Deserialize, Deserializer as SerialDeserializer } from "serial"
 import { Iter as SliceIter } from "slice"
 import { IntoIter as VecIntoIter } from "vec"
 import { fromStr as parse } from "json"
-import { Deserializer } from "json/de"
+@cfg(feature = "rawValue")
+import { toString as valueToString } from "json"
+import { Deserializer, NUMBER_TOKEN, RAW_VALUE_TOKEN } from "json/de"
+@cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+import { RawMapAccess } from "json/de"
 import { Error, ErrorCode, Result } from "json/error"
 import { IntoIter, Iter, Map, readEntries } from "json/map"
 
@@ -36,7 +40,29 @@ implement<de> Visitor<de> for ValueVisitor {
         }
         Ok(Value.Array(items))
     }
+    @cfg(not(feature = "arbitraryPrecision"))
     func visitMap<A: MapAccess<de>>(self, map: A) -> CoreResult<Value, A.Error> { Ok(Value.Object(readEntries(map)?)) }
+
+    @cfg(feature = "arbitraryPrecision")
+    func visitMap<A: MapAccess<de>>(self, var map: A) -> CoreResult<Value, A.Error> {
+        let firstKey: Option<string> = map.nextKey()?
+        match firstKey {
+            None => Ok(Value.Object(Map.new()))
+            Some(k) if k.asStr() == NUMBER_TOKEN => {
+                let s: String = map.nextValue()?
+                Ok(Value.Number(Number.fromRawString(s)))
+            }
+            Some(k) => {
+                var out: Map<string, Value> = Map.new()
+                let v: Value = map.nextValue()?
+                out.insert(k, v)
+                while let Some((ek, ev)) = map.nextEntry()? {
+                    out.insert(ek, ev)
+                }
+                Ok(Value.Object(out))
+            }
+        }
+    }
 }
 
 implement<de> Deserialize<de> for Value {
@@ -60,11 +86,7 @@ implement Value {
         match self {
             Value.Null => Unexpected.Unit
             Value.Bool(b) => Unexpected.Bool(*b)
-            Value.Number(n) => match n.n {
-                N.PosInt(n) => Unexpected.Unsigned(n)
-                N.NegInt(n) => Unexpected.Signed(n)
-                N.Float(x) => Unexpected.Float(x)
-            }
+            Value.Number(n) => n.unexpected()
             Value.String(s) => Unexpected.Str(s)
             Value.Array(_) => Unexpected.Seq
             Value.Object(_) => Unexpected.Map
@@ -510,6 +532,17 @@ implement<de> SerialDeserializer<de> for Value {
     }
 
     func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+        @cfg(feature = "rawValue")
+        if name == RAW_VALUE_TOKEN {
+            let text = valueToString(&self)?
+            return visitor.visitMap(RawMapAccess.owned(RAW_VALUE_TOKEN, text))
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if name == NUMBER_TOKEN {
+            if let Value.Number(n) = self {
+                return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, n.asStr().toString()))
+            }
+        }
         let _ = (name, fields)
         match self {
             Value.Array(items) => visitArray(items, visitor)
@@ -966,6 +999,17 @@ implement<de> SerialDeserializer<de> for &de Value {
     }
 
     func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+        @cfg(feature = "rawValue")
+        if name == RAW_VALUE_TOKEN {
+            let text = valueToString(self)?
+            return visitor.visitMap(RawMapAccess.owned(RAW_VALUE_TOKEN, text))
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if name == NUMBER_TOKEN {
+            if let Value.Number(n) = self {
+                return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, n.asStr().toString()))
+            }
+        }
         let _ = (name, fields)
         match self {
             Value.Array(items) => visitArrayRef(items, visitor)

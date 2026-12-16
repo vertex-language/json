@@ -188,6 +188,10 @@ func failingWriters() {
 func values128() {
     assertEq(format("{}", toValue(uint64.MAX as uint128).unwrap()), "18446744073709551615")
     assertEq(format("{}", toValue(int64.MIN as int128).unwrap()), "-9223372036854775808")
-    assertEq(format("{}", toValue(uint64.MAX as uint128 + 1).unwrapErr()), "number out of range")
+    if cfg(feature = "arbitraryPrecision") {
+        assertEq(format("{}", toValue(uint64.MAX as uint128 + 1).unwrap()), "18446744073709551616")
+    } else {
+        assertEq(format("{}", toValue(uint64.MAX as uint128 + 1).unwrapErr()), "number out of range")
+    }
     let _: Value = toValue(()).unwrap()
 }

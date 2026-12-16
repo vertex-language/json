@@ -180,6 +180,14 @@ implement<a, W: io.BlockingWriter, F: Formatter> SerialSerializer for &a mut Ser
         Ok(Compound { ser: self, state: State.First })
     }
     func serializeStruct(self, name: &static string, len: uint) -> Result<Compound<a, W, F>> {
+        @cfg(feature = "rawValue")
+        if name == "$serde_json::private::RawValue" {
+            return Ok(Compound { ser: self, state: State.Raw })
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if name == "$serde_json::private::Number" {
+            return Ok(Compound { ser: self, state: State.Raw })
+        }
         let _ = name
         self.serializeMap(Some(len))
     }
@@ -227,6 +235,8 @@ enum State {
     /// Nothing written yet.
     First
     Rest
+    /// Writing raw JSON text directly (`rawValue` or `arbitraryPrecision`).
+    Raw
 }
 
 /// An array or object being written.
@@ -276,7 +286,7 @@ implement<a, W: io.BlockingWriter, F: Formatter> Compound<a, W, F> {
     }
 
     func endObject(&mut self) -> Result<()> {
-        if self.state == State.Empty {
+        if self.state == State.Empty || self.state == State.Raw {
             return Ok(())
         }
         self.ser.formatter.endObject(&mut self.ser.writer).mapErr(Error.io)
@@ -338,11 +348,67 @@ implement<a, W: io.BlockingWriter, F: Formatter> SerializeMap for Compound<a, W,
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeStruct for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> { self.field(key, value) }
+    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> {
+        if self.state == State.Raw {
+            let _ = key
+            return value.serialize(RawJsonSerializer { writer: &mut self.ser.writer })
+        }
+        self.field(key, value)
+    }
     func end(self) -> Result<()> {
         var this = self
         this.endObject()
     }
+}
+
+/// Writes a string directly into the JSON output without quoting or escaping,
+/// for `RawValue` and `arbitraryPrecision` numbers.
+struct RawJsonSerializer<a, W> {
+    writer: &a mut W
+}
+
+implement<a, W: io.BlockingWriter> SerialSerializer for RawJsonSerializer<a, W> {
+    type Ok = ()
+    type Error = Error
+    type SerializeSeq = Impossible<(), Error>
+    type SerializeTuple = Impossible<(), Error>
+    type SerializeTupleStruct = Impossible<(), Error>
+    type SerializeTupleVariant = Impossible<(), Error>
+    type SerializeMap = Impossible<(), Error>
+    type SerializeStruct = Impossible<(), Error>
+    type SerializeStructVariant = Impossible<(), Error>
+
+    func serializeStr(self, v: &string) -> Result<()> {
+        self.writer.writeAllBlocking(v.asBytes()).mapErr(Error.io)
+    }
+
+    func serializeBool(self, _: bool) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeI8(self, _: int8) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeI16(self, _: int16) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeI32(self, _: int32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeI64(self, _: int64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeU8(self, _: uint8) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeU16(self, _: uint16) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeU32(self, _: uint32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeU64(self, _: uint64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeF32(self, _: float32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeF64(self, _: float64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeChar(self, _: char) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeBytes(self, _: &[uint8]) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeNone(self) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeSome<T: ?Sized + Serialize>(self, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeUnit(self) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeUnitStruct(self, _: &static string) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeUnitVariant(self, _: &static string, _: uint32, _: &static string) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, _: &static string, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, _: &static string, _: uint32, _: &static string, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeSeq(self, _: Option<uint>) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeTuple(self, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeTupleStruct(self, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeTupleVariant(self, _: &static string, _: uint32, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeMap(self, _: Option<uint>) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeStruct(self, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeStructVariant(self, _: &static string, _: uint32, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeStructVariant for Compound<a, W, F> {

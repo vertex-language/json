@@ -20,6 +20,8 @@ public struct Deserializer<R> {
     remainingDepth: uint8
     /// Whether the float being read is a `float32`.
     singlePrecision: bool
+    @cfg(feature = "unboundedDepth")
+    disableLimit: bool
 }
 
 implement<R: io.BlockingReader> Deserializer<IoRead<R>> {
@@ -39,10 +41,26 @@ implement<a> Deserializer<StrRead<a>> {
 }
 
 implement<R> Deserializer<R> {
+    @cfg(not(feature = "unboundedDepth"))
     func make(read: R) -> Deserializer<R> {
         Deserializer { read, scratch: Vec.new(), remainingDepth: 128, singlePrecision: false }
     }
+
+    @cfg(feature = "unboundedDepth")
+    func make(read: R) -> Deserializer<R> {
+        Deserializer { read, scratch: Vec.new(), remainingDepth: 128, singlePrecision: false, disableLimit: false }
+    }
+
+    /// Disables the 128-level nesting recursion limit.
+    @cfg(feature = "unboundedDepth")
+    public func disableRecursionLimit(&mut self) {
+        self.disableLimit = true
+    }
 }
+
+/// Internal struct tokens used by `rawValue` and `arbitraryPrecision`.
+public const RAW_VALUE_TOKEN: &static string = "$serde_json::private::RawValue"
+public const NUMBER_TOKEN: &static string = "$serde_json::private::Number"
 
 /// A number, as it was written.
 internal enum ParserNumber {
@@ -218,6 +236,11 @@ implement<de, R: Read<de>> Deserializer<R> {
     /// Goes one level into an array or object, unless it's too deep: the
     /// limit keeps hostile input from overflowing the stack.
     func enter(&mut self) -> Result<()> {
+        @cfg(feature = "unboundedDepth")
+        if self.disableLimit {
+            self.eatChar()
+            return Ok(())
+        }
         self.remainingDepth -= 1
         if self.remainingDepth == 0 {
             return Err(self.peekError(ErrorCode.RecursionLimitExceeded))
@@ -226,11 +249,19 @@ implement<de, R: Read<de>> Deserializer<R> {
         Ok(())
     }
 
+    func leave(&mut self) {
+        @cfg(feature = "unboundedDepth")
+        if self.disableLimit {
+            return
+        }
+        self.remainingDepth += 1
+    }
+
     /// Reads an array whose `[` was seen.
     func visitArray<V: Visitor<de>>(&mut self, visitor: V) -> Result<V.Value> {
         self.enter()?
         let value = visitor.visitSeq(Elements { de: &mut *self, first: true })
-        self.remainingDepth += 1
+        self.leave()
         let end = self.endSeq()
         let value = value?
         end?
@@ -241,7 +272,7 @@ implement<de, R: Read<de>> Deserializer<R> {
     func visitObject<V: Visitor<de>>(&mut self, visitor: V) -> Result<V.Value> {
         self.enter()?
         let value = visitor.visitMap(Entries { de: &mut *self, first: true })
-        self.remainingDepth += 1
+        self.leave()
         let end = self.endMap()
         let value = value?
         end?
@@ -394,7 +425,15 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
                 self.parseIdent(b"false")?
                 visitor.visitBool(false)
             }
-            b'-' | b'0'..=b'9' => self.parseAnyNumber()?.visit(visitor)
+            b'-' | b'0'..=b'9' => {
+                @cfg(feature = "arbitraryPrecision")
+                {
+                    let v = self.visitRawNumber(visitor)
+                    return self.placed(v)
+                }
+                @cfg(not(feature = "arbitraryPrecision"))
+                self.parseAnyNumber()?.visit(visitor)
+            }
             b'"' => self.visitString(visitor)
             b'[' => self.visitArray(visitor)
             b'{' => self.visitObject(visitor)
@@ -533,6 +572,16 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
 
     /// A struct is an object, or an array of its fields in order.
     func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+        @cfg(feature = "rawValue")
+        if name == RAW_VALUE_TOKEN {
+            let v = self.visitRawValue(visitor)
+            return self.placed(v)
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if name == NUMBER_TOKEN {
+            let v = self.visitRawNumber(visitor)
+            return self.placed(v)
+        }
         let _ = (name, fields)
         let value = match self.peekValue()? {
             b'[' => self.visitArray(visitor)
@@ -550,7 +599,7 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
             Some(b'{') => {
                 self.enter()?
                 let value = visitor.visitEnum(Variant { de: &mut *self })
-                self.remainingDepth += 1
+                self.leave()
                 let value = value?
                 match self.parseWhitespace()? {
                     Some(b'}') => {

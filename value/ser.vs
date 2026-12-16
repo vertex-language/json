@@ -5,6 +5,8 @@ import { Impossible, SerializeMap as SerialMap, SerializeSeq, SerializeStruct, S
 import { Serialize, Serializer as SerialSerializer } from "serial"
 import { Result as CoreResult } from "result"
 import { Error, ErrorCode, Result } from "json/error"
+@cfg(feature = "rawValue")
+import { fromStr as parse } from "json"
 import { floatKeyMustBeFinite, formatF32, formatF64, keyMustBeAString } from "json/ser"
 import { Map } from "json/map"
 
@@ -83,9 +85,17 @@ implement SerialSerializer for Serializer {
         Ok(SerializeTupleVariant { name: variant.toString(), items: Vec.withCapacity(len) })
     }
     func serializeMap(self, len: Option<uint>) -> Result<SerializeMap> {
-        Ok(SerializeMap { map: Map.withCapacity(len.unwrapOr(0)), nextKey: None })
+        Ok(SerializeMap { map: Map.withCapacity(len.unwrapOr(0)), nextKey: None, rawKind: 0, rawValue: None })
     }
     func serializeStruct(self, name: &static string, len: uint) -> Result<SerializeMap> {
+        @cfg(feature = "rawValue")
+        if name == "$serde_json::private::RawValue" {
+            return Ok(SerializeMap { map: Map.new(), nextKey: None, rawKind: 1, rawValue: None })
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if name == "$serde_json::private::Number" {
+            return Ok(SerializeMap { map: Map.new(), nextKey: None, rawKind: 2, rawValue: None })
+        }
         let _ = name
         self.serializeMap(Some(len))
     }
@@ -158,6 +168,9 @@ implement SerialTupleVariant for SerializeTupleVariant {
 public struct SerializeMap {
     map: Map<string, Value>
     nextKey: Option<string>
+    /// 0 = normal object, 1 = RawValue, 2 = arbitraryPrecision Number
+    rawKind: uint8
+    rawValue: Option<Value>
 }
 
 implement SerialMap for SerializeMap {
@@ -179,10 +192,27 @@ implement SerializeStruct for SerializeMap {
     type Ok = Value
     type Error = Error
     func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> {
+        @cfg(feature = "rawValue")
+        if self.rawKind == 1 {
+            let s = value.serialize(MapKeySerializer)?
+            self.rawValue = Some(parse(s.asStr())?)
+            return Ok(())
+        }
+        @cfg(feature = "arbitraryPrecision")
+        if self.rawKind == 2 {
+            let s = value.serialize(MapKeySerializer)?
+            self.rawValue = Some(Value.Number(Number.fromRawString(s)))
+            return Ok(())
+        }
         self.map.insert(key.toString(), value.serialize(Serializer)?)
         Ok(())
     }
-    func end(self) -> Result<Value> { Ok(Value.Object(self.map)) }
+    func end(self) -> Result<Value> {
+        if let Some(v) = self.rawValue {
+            return Ok(v)
+        }
+        Ok(Value.Object(self.map))
+    }
 }
 
 /// A struct variant being built.

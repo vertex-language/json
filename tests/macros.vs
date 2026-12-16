@@ -32,7 +32,11 @@ func nested() {
         "n": -1,
         "empty": [[], {}, [null]],
     })
-    let want = "{\"empty\":[[],{},[null]],\"messages\":[{\"content\":\"Hi\",\"role\":\"user\"}],\"model\":\"vertex-1\",\"n\":-1,\"stop\":null,\"stream\":false,\"temperature\":0.75}"
+    let want = if cfg(feature = "preserveOrder") {
+        "{\"model\":\"vertex-1\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}],\"temperature\":0.75,\"stream\":false,\"stop\":null,\"n\":-1,\"empty\":[[],{},[null]]}"
+    } else {
+        "{\"empty\":[[],{},[null]],\"messages\":[{\"content\":\"Hi\",\"role\":\"user\"}],\"model\":\"vertex-1\",\"n\":-1,\"stop\":null,\"stream\":false,\"temperature\":0.75}"
+    }
     assertEq(valueText(&request), want)
     // It only borrowed it.
     assertEq(prompt, "Hi")
@@ -62,7 +66,12 @@ func keys() {
         (if name.isEmpty() { "empty" } else { "full" }): 3,
         "a": 4
     })
-    assertEq(valueText(&v), "{\"a\":4,\"full\":3,\"k\":1,\"name2\":2}")
+    let want = if cfg(feature = "preserveOrder") {
+        "{\"k\":1,\"name2\":2,\"full\":3,\"a\":4}"
+    } else {
+        "{\"a\":4,\"full\":3,\"k\":1,\"name2\":2}"
+    }
+    assertEq(valueText(&v), want)
 }
 
 @test
@@ -71,8 +80,12 @@ func serializable() {
     ports.insert("http", 80)
     let some: Option<int32> = Some(5)
     let none: Option<int32> = None
-    assertEq(valueText(&json.value({ "ports": ports, "some": some, "none": none, "pair": (1, "x") })),
-        "{\"none\":null,\"pair\":[1,\"x\"],\"ports\":{\"http\":80},\"some\":5}")
+    let want = if cfg(feature = "preserveOrder") {
+        "{\"ports\":{\"http\":80},\"some\":5,\"none\":null,\"pair\":[1,\"x\"]}"
+    } else {
+        "{\"none\":null,\"pair\":[1,\"x\"],\"ports\":{\"http\":80},\"some\":5}"
+    }
+    assertEq(valueText(&json.value({ "ports": ports, "some": some, "none": none, "pair": (1, "x") })), want)
     let object = json.value({ "object": 1 })
     assertEq(valueText(&json.value([object, object])), "[{\"object\":1},{\"object\":1}]")
 }

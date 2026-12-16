@@ -346,29 +346,32 @@ implement<de, R: Read<de>> Deserializer<R> {
 
     /// Skips a number after its sign.
     func ignoreInteger(&mut self) -> Result<()> {
-        match self.nextCharOrNull()? {
-            b'0' => if let b'0'..=b'9' = self.peekOrNull()? {
+        match self.read.next()? {
+            Some(b'0') => if let b'0'..=b'9' = self.peekOrNull()? {
                 return Err(self.peekError(ErrorCode.InvalidNumber))
             }
-            b'1'..=b'9' => self.skipDigits()?
-            _ => return Err(self.error(ErrorCode.InvalidNumber))
+            Some(b'1'..=b'9') => self.skipDigits()?
+            Some(_) => return Err(self.error(ErrorCode.InvalidNumber))
+            None => return Err(self.error(ErrorCode.EofWhileParsingValue))
         }
         if self.peekOrNull()? == b'.' {
             self.eatChar()
-            if !self.peekOrNull()?.isAsciiDigit() {
-                return Err(self.peekError(ErrorCode.InvalidNumber))
+            match self.peek()? {
+                Some(b'0'..=b'9') => self.skipDigits()?
+                Some(_) => return Err(self.peekError(ErrorCode.InvalidNumber))
+                None => return Err(self.peekError(ErrorCode.EofWhileParsingValue))
             }
-            self.skipDigits()?
         }
         if let b'e' | b'E' = self.peekOrNull()? {
             self.eatChar()
             if let b'+' | b'-' = self.peekOrNull()? {
                 self.eatChar()
             }
-            if !self.nextCharOrNull()?.isAsciiDigit() {
-                return Err(self.error(ErrorCode.InvalidNumber))
+            match self.read.next()? {
+                Some(b'0'..=b'9') => self.skipDigits()?
+                Some(_) => return Err(self.error(ErrorCode.InvalidNumber))
+                None => return Err(self.error(ErrorCode.EofWhileParsingValue))
             }
-            self.skipDigits()?
         }
         Ok(())
     }

@@ -10,6 +10,8 @@
 package json
 
 import "io"
+@cfg(feature = "rawValue")
+import { Box } from "boxed"
 import { Deserialize, DeserializeOwned, Serialize } from "serial"
 import "json/de"
 import "json/error"
@@ -33,6 +35,13 @@ public type Deserializer<R> = de.Deserializer<R>
 public type StreamDeserializer<a, R, T> = de.StreamDeserializer<a, R, T>
 /// Writes values as JSON.
 public type Serializer<W, F> = ser.Serializer<W, F>
+/// A slice of unparsed JSON text (`features rawValue`).
+@cfg(feature = "rawValue")
+public type RawValue = value.RawValue
+
+/// Serializes `value` directly into a `Box<RawValue>` (`features rawValue`).
+@cfg(feature = "rawValue")
+public func toRawValue<T: ?Sized + Serialize>(v: &T) -> Result<Box<RawValue>> { value.toRawValue(v) }
 
 /// Reads one `T` and checks that nothing follows it.
 func fromRead<a, R: de.Read<a>, T: Deserialize<a>>(read: R) -> Result<T> {

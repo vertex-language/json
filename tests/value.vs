@@ -96,7 +96,9 @@ func numbers() {
     assertEq(format("{}", Number.fromF64(12e40).unwrap()), "1.2e+41")
     assert(Number.fromF64(float64.INFINITY).isNone())
     assertEq(Number.fromI128(-1), Some(Number.from(-1)))
-    assert(Number.fromU128(uint128.MAX).isNone())
+    if !cfg(feature = "arbitraryPrecision") {
+        assert(Number.fromU128(uint128.MAX).isNone())
+    }
     assert("1x".parse<Number>().isErr() && " 1".parse<Number>().isErr() && "".parse<Number>().isErr())
     assertEq("-12".parse<Number>().unwrap().asI64(), Some(-12))
     func hashed(n: &Number) -> uint64 {
@@ -104,9 +106,11 @@ func numbers() {
         n.hash(&mut h)
         h.finish()
     }
-    let (a, b): (Number, Number) = (fromStr("0.0").unwrap(), fromStr("-0.0").unwrap())
-    assertEq(a, b)
-    assertEq(hashed(&a), hashed(&b))
+    if !cfg(feature = "arbitraryPrecision") {
+        let (a, b): (Number, Number) = (fromStr("0.0").unwrap(), fromStr("-0.0").unwrap())
+        assertEq(a, b)
+        assertEq(hashed(&a), hashed(&b))
+    }
 }
 
 @test
@@ -139,7 +143,8 @@ func displayText() {
 func maps() {
     var v = value("{\"b\":null,\"a\":null,\"c\":null}")
     let object = v.asObjectMut().unwrap()
-    assertEq(object.keys().cloned().collect<Vec<string>>(), ["a", "b", "c"])
+    let wantKeys = if cfg(feature = "preserveOrder") { ["b", "a", "c"] } else { ["a", "b", "c"] }
+    assertEq(object.keys().cloned().collect<Vec<string>>(), wantKeys)
     object.retain(func(k, _) { k.asStr() != "b" })
     assertEq(object.len(), 2)
     var m: Map<string, Value> = Map.new()

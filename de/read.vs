@@ -45,6 +45,18 @@ public trait Read<de>: Sealed {
     /// Called after an error, so that a stream stops there. Sets `failed`
     /// if this reader can't make sure of it alone.
     func setFailed(&mut self, failed: &mut bool)
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func beginRawBuffering(&mut self)
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func endRawBuffering(&mut self) -> Result<RawText<de>>
+}
+
+@cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+public enum RawText<de> {
+    Borrowed(&de string)
+    Owned(String)
 }
 
 internal trait Sealed {}
@@ -77,6 +89,8 @@ public struct SliceRead<a> {
     slice: &a [uint8]
     /// The index of the next byte.
     index: uint
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    rawStart: uint
 }
 
 /// Reads JSON from a reader, a byte at a time: give it a `BufReader`.
@@ -87,10 +101,16 @@ public struct IoRead<R> {
     startOfLine: uint
     /// The byte `peek` showed, if it wasn't taken yet.
     peeked: Option<uint8>
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    rawBuf: Option<Vec<uint8>>
 }
 
 implement<R: io.BlockingReader> IoRead<R> {
+    @cfg(not(any(feature = "rawValue", feature = "arbitraryPrecision")))
     public func new(reader: R) -> IoRead<R> { IoRead { reader, line: 1, column: 0, startOfLine: 0, peeked: None } }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    public func new(reader: R) -> IoRead<R> { IoRead { reader, line: 1, column: 0, startOfLine: 0, peeked: None, rawBuf: None } }
 
     func pull(&mut self) -> Result<Option<uint8>> {
         var byte: [uint8; 1] = [0]
@@ -138,10 +158,15 @@ implement<R> Sealed for IoRead<R> {}
 implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
     @inline
     func next(&mut self) -> Result<Option<uint8>> {
-        match self.peeked.take() {
-            Some(ch) => Ok(Some(ch))
-            None => self.pull()
+        let got = match self.peeked.take() {
+            Some(ch) => Some(ch)
+            None => self.pull()?
         }
+        @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+        if let (Some(ch), Some(buf)) = (got, &mut self.rawBuf) {
+            buf.push(ch)
+        }
+        Ok(got)
     }
 
     @inline
@@ -153,7 +178,13 @@ implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
     }
 
     @inline
-    func discard(&mut self) { self.peeked = None }
+    func discard(&mut self) {
+        let taken = self.peeked.take()
+        @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+        if let (Some(ch), Some(buf)) = (taken, &mut self.rawBuf) {
+            buf.push(ch)
+        }
+    }
 
     func position(&self) -> Position { Position { line: self.line, column: self.column } }
 
@@ -200,10 +231,26 @@ implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
     }
 
     func setFailed(&mut self, failed: &mut bool) { *failed = true }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func beginRawBuffering(&mut self) { self.rawBuf = Some(Vec.new()) }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func endRawBuffering(&mut self) -> Result<RawText<de>> {
+        let buf = self.rawBuf.take().unwrapOr(Vec.new())
+        match String.fromUtf8(buf) {
+            Ok(s) => Ok(RawText.Owned(s))
+            Err(_) => Err(Error.syntax(ErrorCode.InvalidUnicodeCodePoint, self.line, self.column))
+        }
+    }
 }
 
 implement<a> SliceRead<a> {
+    @cfg(not(any(feature = "rawValue", feature = "arbitraryPrecision")))
     public func new(slice: &a [uint8]) -> SliceRead<a> { SliceRead { slice, index: 0 } }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    public func new(slice: &a [uint8]) -> SliceRead<a> { SliceRead { slice, index: 0, rawStart: 0 } }
 
     func positionOf(&self, i: uint) -> Position {
         var line: uint = 1
@@ -358,6 +405,15 @@ implement<a> Read<a> for SliceRead<a> {
         let _ = failed
         self.slice = &self.slice[..self.index]
     }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func beginRawBuffering(&mut self) { self.rawStart = self.index }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func endRawBuffering(&mut self) -> Result<RawText<a>> {
+        let raw = &self.slice[self.rawStart..self.index]
+        Ok(RawText.Borrowed(asStr(&self.position(), raw)?))
+    }
 }
 
 implement<a> Sealed for StrRead<a> {}
@@ -389,6 +445,15 @@ implement<a> Read<a> for StrRead<a> {
     func ignoreStr(&mut self) -> Result<()> { self.delegate.ignoreStr() }
     func decodeHexEscape(&mut self) -> Result<uint16> { self.delegate.decodeHexEscape() }
     func setFailed(&mut self, failed: &mut bool) { self.delegate.setFailed(failed) }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func beginRawBuffering(&mut self) { self.delegate.beginRawBuffering() }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func endRawBuffering(&mut self) -> Result<RawText<a>> {
+        let raw = &self.delegate.slice[self.delegate.rawStart..self.delegate.index]
+        Ok(RawText.Borrowed(unsafe { fromUtf8Unchecked(raw) }))
+    }
 }
 
 implement<a, R: Sealed> Sealed for &a mut R {}
@@ -405,6 +470,12 @@ implement<a, de, R: Read<de>> Read<de> for &a mut R {
     func ignoreStr(&mut self) -> Result<()> { (**self).ignoreStr() }
     func decodeHexEscape(&mut self) -> Result<uint16> { (**self).decodeHexEscape() }
     func setFailed(&mut self, failed: &mut bool) { (**self).setFailed(failed) }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func beginRawBuffering(&mut self) { (**self).beginRawBuffering() }
+
+    @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
+    func endRawBuffering(&mut self) -> Result<RawText<de>> { (**self).endRawBuffering() }
 }
 
 /// Whether `ch` ends a run of plain characters in a string.

@@ -37,11 +37,19 @@ func run() -> Result<()> {
 - `Deserializer.fromStr(text).intoIter<T>()` reads many values in a row.
 - Floats are read exactly, and written with the fewest digits that read back
   the same.
-- Arrays and objects can be 127 deep, so that hostile input can't overflow the
-  stack.
+- Arrays and objects can be 127 deep by default, so hostile input can't
+  overflow the stack.
 
-Not here yet: serde_json's options (`preserve_order`, `raw_value`,
-`arbitrary_precision`, `unbounded_depth`). They wait for features in Vertex.
+## Features
+
+- `std` (default): standard library support.
+- `preserveOrder`: `Map` preserves insertion order, backed by
+  [indexmap](https://github.com/vertex-language/indexmap).
+- `rawValue`: `&a RawValue`, `Box<RawValue>`, and `toRawValue` keep slices of
+  JSON unparsed.
+- `arbitraryPrecision`: `Number` preserves its exact JSON text (`asStr()`).
+- `unboundedDepth`: adds `Deserializer.disableRecursionLimit()`.
+- `floatRoundtrip`: accepted; floats always round-trip exactly.
 
 ## Compared with serde_json
 
