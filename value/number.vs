@@ -1,0 +1,335 @@
+package value
+
+import "fmt"
+import { Hash, Hasher } from "hash"
+import { FromStr } from "str"
+import { Error as DeError, Visitor } from "serial/de"
+import { Deserialize, Deserializer as SerialDeserializer, Serialize, Serializer as SerialSerializer } from "serial"
+import { Deserializer, ParserNumber } from "json/de"
+import { Error, Result } from "json/error"
+import { formatF64 } from "json/ser"
+import { Result as CoreResult } from "result"
+
+/// A JSON number: an integer, or a finite float.
+@derive(Clone)
+public struct Number {
+    n: N
+}
+
+@derive(Clone, Copy)
+enum N {
+    PosInt(uint64)
+    /// Always below zero.
+    NegInt(int64)
+    /// Always finite.
+    Float(float64)
+}
+
+implement Number {
+    /// Whether it's an integer that fits `int64`.
+    public func isI64(&self) -> bool { self.asI64().isSome() }
+
+    /// Whether it's an integer that fits `uint64`.
+    public func isU64(&self) -> bool { self.asU64().isSome() }
+
+    /// Whether it's a float: `1.0` is, `1` isn't.
+    public func isF64(&self) -> bool {
+        match self.n {
+            N.Float(_) => true
+            _ => false
+        }
+    }
+
+    /// The number, if it's an integer that fits.
+    public func asI64(&self) -> Option<int64> {
+        match self.n {
+            N.PosInt(n) if n <= int64.MAX as uint64 => Some(n as int64)
+            N.NegInt(n) => Some(n)
+            _ => None
+        }
+    }
+
+    /// The number, if it's an integer that fits.
+    public func asU64(&self) -> Option<uint64> {
+        match self.n {
+            N.PosInt(n) => Some(n)
+            _ => None
+        }
+    }
+
+    /// The number as a float. Big integers are rounded.
+    public func asF64(&self) -> Option<float64> {
+        Some(match self.n {
+            N.PosInt(n) => n as float64
+            N.NegInt(n) => n as float64
+            N.Float(x) => x
+        })
+    }
+
+    /// The number, if it's an integer.
+    public func asI128(&self) -> Option<int128> {
+        match self.n {
+            N.PosInt(n) => Some(n as int128)
+            N.NegInt(n) => Some(n as int128)
+            N.Float(_) => None
+        }
+    }
+
+    /// The number, if it's an integer that fits.
+    public func asU128(&self) -> Option<uint128> { self.asU64().map(func(n) { n as uint128 }) }
+
+    /// `x` as a JSON number. Infinities and NaN aren't.
+    public func fromF64(x: float64) -> Option<Number> { if x.isFinite() { Some(Number { n: N.Float(x) }) } else { None } }
+
+    /// `n` as a JSON number, if it fits `int64` or `uint64`.
+    public func fromI128(n: int128) -> Option<Number> {
+        if n >= 0 {
+            return Number.fromU128(n as uint128)
+        }
+        if n < int64.MIN as int128 { None } else { Some(Number { n: N.NegInt(n as int64) }) }
+    }
+
+    /// `n` as a JSON number, if it fits `uint64`.
+    public func fromU128(n: uint128) -> Option<Number> {
+        if n > uint64.MAX as uint128 { None } else { Some(Number { n: N.PosInt(n as uint64) }) }
+    }
+
+    func asF32(&self) -> Option<float32> {
+        let x = match self.n {
+            N.PosInt(n) => n as float32
+            N.NegInt(n) => n as float32
+            N.Float(x) => x as float32
+        }
+        if x.isFinite() { Some(x) } else { None }
+    }
+
+    func visit<de, V: Visitor<de>>(&self, visitor: V) -> Result<V.Value> {
+        match self.n {
+            N.PosInt(n) => visitor.visitU64(n)
+            N.NegInt(n) => visitor.visitI64(n)
+            N.Float(x) => visitor.visitF64(x)
+        }
+    }
+}
+
+implement PartialEq for Number {
+    func eq(&self, other: &Number) -> bool {
+        match (self.n, other.n) {
+            (N.PosInt(a), N.PosInt(b)) => a == b
+            (N.NegInt(a), N.NegInt(b)) => a == b
+            (N.Float(a), N.Float(b)) => a == b
+            _ => false
+        }
+    }
+}
+
+// The floats are finite, so each equals itself.
+implement Eq for Number {}
+
+implement Hash for Number {
+    func hash<H: Hasher>(&self, state: &mut H) {
+        match self.n {
+            N.PosInt(n) => n.hash(state)
+            N.NegInt(n) => n.hash(state)
+            // The two zeros are equal, so they hash the same.
+            N.Float(x) => (if x == 0.0 { 0.0 } else { x }).toBits().hash(state)
+        }
+    }
+}
+
+implement fmt.Display for Number {
+    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+        match self.n {
+            N.PosInt(n) => fmt.Display.fmt(&n, f)
+            N.NegInt(n) => fmt.Display.fmt(&n, f)
+            N.Float(x) => f.writeStr(formatF64(x).asStr())
+        }
+    }
+}
+
+implement fmt.Debug for Number {
+    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { write(f, "Number({self})") }
+}
+
+implement FromStr for Number {
+    type Err = Error
+    func fromStr(s: &string) -> Result<Number> {
+        Ok(Number { n: match Deserializer.fromStr(s).parseWholeNumber()? {
+            ParserNumber.F64(x) => N.Float(x)
+            ParserNumber.U64(n) => N.PosInt(n)
+            ParserNumber.I64(n) => N.NegInt(n)
+        } })
+    }
+}
+
+implement Serialize for Number {
+    func serialize<S: SerialSerializer>(&self, serializer: S) -> CoreResult<S.Ok, S.Error> {
+        match self.n {
+            N.PosInt(n) => serializer.serializeU64(n)
+            N.NegInt(n) => serializer.serializeI64(n)
+            N.Float(x) => serializer.serializeF64(x)
+        }
+    }
+}
+
+struct NumberVisitor
+
+implement<de> Visitor<de> for NumberVisitor {
+    type Value = Number
+    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr("a JSON number") }
+    func visitI64<E: DeError>(self, v: int64) -> CoreResult<Number, E> { Ok(Number.from(v)) }
+    func visitU64<E: DeError>(self, v: uint64) -> CoreResult<Number, E> { Ok(Number.from(v)) }
+    func visitI128<E: DeError>(self, v: int128) -> CoreResult<Number, E> { Number.fromI128(v).okOrElse(func() { E.custom("JSON number out of range") }) }
+    func visitU128<E: DeError>(self, v: uint128) -> CoreResult<Number, E> { Number.fromU128(v).okOrElse(func() { E.custom("JSON number out of range") }) }
+    func visitF64<E: DeError>(self, v: float64) -> CoreResult<Number, E> { Number.fromF64(v).okOrElse(func() { E.custom("not a JSON number") }) }
+}
+
+implement<de> Deserialize<de> for Number {
+    func deserialize<D: SerialDeserializer<de>>(deserializer: D) -> CoreResult<Number, D.Error> { deserializer.deserializeAny(NumberVisitor) }
+}
+
+implement<de> SerialDeserializer<de> for Number {
+    type Error = Error
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.visit(visitor) }
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+        let _ = name
+        self.deserializeAny(visitor)
+    }
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+        let _ = name
+        self.deserializeAny(visitor)
+    }
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+        let _ = len
+        self.deserializeAny(visitor)
+    }
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+        let _ = (name, len)
+        self.deserializeAny(visitor)
+    }
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+        let _ = (name, fields)
+        self.deserializeAny(visitor)
+    }
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> {
+        let _ = (name, variants)
+        self.deserializeAny(visitor)
+    }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+}
+
+implement<a, de> SerialDeserializer<de> for &a Number {
+    type Error = Error
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.visit(visitor) }
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+        let _ = name
+        self.deserializeAny(visitor)
+    }
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+        let _ = name
+        self.deserializeAny(visitor)
+    }
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+        let _ = len
+        self.deserializeAny(visitor)
+    }
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+        let _ = (name, len)
+        self.deserializeAny(visitor)
+    }
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+        let _ = (name, fields)
+        self.deserializeAny(visitor)
+    }
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> {
+        let _ = (name, variants)
+        self.deserializeAny(visitor)
+    }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+}
+
+implement From<uint8> for Number {
+    func from(n: uint8) -> Number { Number { n: N.PosInt(n as uint64) } }
+}
+
+implement From<uint16> for Number {
+    func from(n: uint16) -> Number { Number { n: N.PosInt(n as uint64) } }
+}
+
+implement From<uint32> for Number {
+    func from(n: uint32) -> Number { Number { n: N.PosInt(n as uint64) } }
+}
+
+implement From<uint64> for Number {
+    func from(n: uint64) -> Number { Number { n: N.PosInt(n as uint64) } }
+}
+
+implement From<uint> for Number {
+    func from(n: uint) -> Number { Number { n: N.PosInt(n as uint64) } }
+}
+
+implement From<int8> for Number {
+    func from(n: int8) -> Number { Number { n: if n < 0 { N.NegInt(n as int64) } else { N.PosInt(n as uint64) } } }
+}
+
+implement From<int16> for Number {
+    func from(n: int16) -> Number { Number { n: if n < 0 { N.NegInt(n as int64) } else { N.PosInt(n as uint64) } } }
+}
+
+implement From<int32> for Number {
+    func from(n: int32) -> Number { Number { n: if n < 0 { N.NegInt(n as int64) } else { N.PosInt(n as uint64) } } }
+}
+
+implement From<int64> for Number {
+    func from(n: int64) -> Number { Number { n: if n < 0 { N.NegInt(n as int64) } else { N.PosInt(n as uint64) } } }
+}
+
+implement From<int> for Number {
+    func from(n: int) -> Number { Number { n: if n < 0 { N.NegInt(n as int64) } else { N.PosInt(n as uint64) } } }
+}
