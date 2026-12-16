@@ -24,15 +24,24 @@ func run() -> Result<()> {
 - `fromStr`, `fromSlice` and `fromReader` read; `toString`, `toVec` and
   `toWriter` write, each with a `Pretty` form. `fromValue` and `toValue` go
   between a `Value` and other types.
+- `json.value({…})` is serde_json's `json!`: JSON written in the code, where
+  any variable or expression can stand for a value or key.
+
+  ```vertex
+  let request = json.value({
+      "model": model,
+      "messages": [{ "role": "user", "content": prompt }],
+      "stream": false,
+  })
+  ```
 - `Deserializer.fromStr(text).intoIter<T>()` reads many values in a row.
 - Floats are read exactly, and written with the fewest digits that read back
   the same.
 - Arrays and objects can be 127 deep, so that hostile input can't overflow the
   stack.
 
-Not here yet: the `json!` macro, and serde_json's options (`preserve_order`,
-`raw_value`, `arbitrary_precision`, `unbounded_depth`). They wait for macros
-and features in Vertex.
+Not here yet: serde_json's options (`preserve_order`, `raw_value`,
+`arbitrary_precision`, `unbounded_depth`). They wait for features in Vertex.
 
 ## Compared with serde_json
 
