@@ -1,62 +1,98 @@
 # json
 
-JSON for Vertex, after Rust's [serde_json](https://github.com/serde-rs/json),
-on [serial](https://github.com/vertex-language/serial)'s traits.
+JSON serialization, deserialization, and dynamic `Value` manipulation for Vertex, built on [`serial`](https://github.com/vertex-language/serial).
+
+## Installation
+
+Add `json` to your `vs.mod`:
+
+```text
+require json git https://github.com/vertex-language/json
+```
+
+Or with the CLI:
+
+```bash
+vertex add json --git https://github.com/vertex-language/json
+```
+
+### Features
+
+- `std` *(default)* — reader/writer integration (`fromReader`, `toWriter`, `toWriterPretty`) and `io.Error` conversion.
+- `preserveOrder` — stores object keys in an `IndexMap` so key insertion order is preserved instead of sorting keys alphabetically.
+- `rawValue` — adds `RawValue` and `toRawValue` for zero-copy borrowing or deferred parsing of raw JSON slices.
+- `arbitraryPrecision` — preserves arbitrary-precision numbers verbatim as strings inside `Number`.
+- `unboundedDepth` — removes the default 128-level recursion limit when parsing deeply nested JSON.
+- `floatRoundtrip` — uses exact round-trip decimal-to-float parsing.
+
+## Examples
+
+### Typed Serialization and Deserialization
+
+Serialize and deserialize any type implementing `serial.Serialize` / `serial.Deserialize` (including `@derive(Serialize, Deserialize)`):
 
 ```vertex
-import { SortedMap } from "collections"
-import { Result, Value, fromStr, toString } from "json"
+import { Serialize, Deserialize } from "serial"
+import { fromStr, toString, toStringPretty } from "json"
 
-func run() -> Result<()> {
-    let ages: SortedMap<string, uint8> = fromStr("{\"Ada\": 36, \"Alan\": 41}")?
-    println("{}", ages["Ada"])
+@derive(Serialize, Deserialize, Debug)
+struct User {
+    id: uint64
+    name: string
+    roles: Vec<string>
+}
 
-    // With no type for it, anything is a `Value`.
-    var v: Value = fromStr("{\"tags\": [\"a\", \"b\"]}")?
-    v["count"] = 2.into()
-    println("{}", v["tags"][0])
-    println("{}", toString(&v)?)
-    println("{v:#}")
+func main() -> json.Result<()> {
+    let raw = "{\"id\": 7, \"name\": \"Ada\", \"roles\": [\"admin\", \"dev\"]}"
+    let user: User = fromStr(raw)?
+    println("compact: {}", toString(&user)?)
+    println("pretty:\n{}", toStringPretty(&user)?)
     Ok(())
 }
 ```
 
-- `fromStr`, `fromSlice` and `fromReader` read; `toString`, `toVec` and
-  `toWriter` write, each with a `Pretty` form. `fromValue` and `toValue` go
-  between a `Value` and other types.
-- `json.value({…})` is serde_json's `json!`: JSON written in the code, where
-  any variable or expression can stand for a value or key.
+### Dynamic `Value` and the `json.value(...)` Macro
 
-  ```vertex
-  let request = json.value({
-      "model": model,
-      "messages": [{ "role": "user", "content": prompt }],
-      "stream": false,
-  })
-  ```
-- `Deserializer.fromStr(text).intoIter<T>()` reads many values in a row.
-- Floats are read exactly, and written with the fewest digits that read back
-  the same.
-- Arrays and objects can be 127 deep by default, so hostile input can't
-  overflow the stack.
+Build or inspect untyped JSON documents directly with `json.Value` and the `json.value` macro:
 
-## Features
+```vertex
+import "json"
+import { fromStr, toString, Value } from "json"
 
-- `std` (default): standard library support.
-- `preserveOrder`: `Map` preserves insertion order, backed by
-  [indexmap](https://github.com/vertex-language/indexmap).
-- `rawValue`: `&a RawValue`, `Box<RawValue>`, and `toRawValue` keep slices of
-  JSON unparsed.
-- `arbitraryPrecision`: `Number` preserves its exact JSON text (`asStr()`).
-- `unboundedDepth`: adds `Deserializer.disableRecursionLimit()`.
-- `floatRoundtrip`: accepted; floats always round-trip exactly.
+func main() -> json.Result<()> {
+    let model = "vertex-1"
+    let payload = json.value({
+        "model": model,
+        "messages": [
+            { "role": "user", "content": "Hello!" }
+        ],
+        "temperature": 0.5,
+        "stream": false,
+    })
 
-## Compared with serde_json
+    let encoded = toString(&payload)?
+    let parsed: Value = fromStr(encoded.asStr())?
+    println("model = {}", parsed["model"].asStr().unwrapOr(""))
+    Ok(())
+}
+```
 
-Values, text, errors and their positions are the same. Only the types' names
-in errors differ: `expected uint8`, not `expected u8`.
+### Raw JSON Slices (`feature rawValue`)
+
+Keep part of a JSON payload unparsed or embed pre-serialized JSON without re-parsing:
+
+```vertex
+import { fromStr, toString, RawValue } from "json"
+import { Box } from "boxed"
+
+func main() -> json.Result<()> {
+    let raw: Box<RawValue> = fromStr("{\"a\": 1, \"b\": [2, 3]}")?
+    println("verbatim: {}", raw.get())
+    println("re-emitted: {}", toString(&raw)?)
+    Ok(())
+}
+```
 
 ## License
 
-[MIT](LICENSE). It's ported from serde_json, by Erick Tryzelaar, David Tolnay and its
-contributors, which is offered under MIT or Apache 2.0 and used here under MIT.
+MIT — see [LICENSE](LICENSE).
