@@ -4,16 +4,16 @@ JSON serialization, deserialization, and dynamic `Value` manipulation for Vertex
 
 ## Installation
 
-Add `json` to your `vs.mod`:
-
-```text
-require json git https://github.com/vertex-language/json
+```bash
+vertex add json
 ```
 
-Or with the CLI:
+Or add `json` to your `vs.mod`:
 
-```bash
-vertex add json --git https://github.com/vertex-language/json
+```pkl
+deps {
+    json = "*"
+}
 ```
 
 ### Features
