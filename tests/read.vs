@@ -207,9 +207,9 @@ func depth() {
 struct FailReader(io.ErrorKind)
 
 implement io.BlockingReader for FailReader {
-    func readBlocking(&mut self, buf: &mut [uint8]) -> io.Result<uint> {
+    func readBlocking(&mut self, buf: &mut [uint8]) raises io.Error -> uint {
         let _ = buf
-        Err(io.Error.from(self.0))
+        raise io.Error.from(self.0)
     }
 }
 

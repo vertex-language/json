@@ -196,19 +196,19 @@ implement Default for Value {
 }
 
 implement fmt.Debug for Value {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         match self {
-            Value.Null => f.writeStr("Null")
-            Value.Bool(b) => write(f, "Bool({b})")
-            Value.Number(n) => fmt.Debug.fmt(n, f)
-            Value.String(s) => write(f, "String({s:?})")
+            Value.Null => f.writeStr("Null")?
+            Value.Bool(b) => write(f, "Bool({b})")?
+            Value.Number(n) => fmt.Debug.fmt(n, f)?
+            Value.String(s) => write(f, "String({s:?})")?
             Value.Array(items) => {
                 f.writeStr("Array ")?
-                fmt.Debug.fmt(items, f)
+                fmt.Debug.fmt(items, f)?
             }
             Value.Object(map) => {
                 f.writeStr("Object ")?
-                fmt.Debug.fmt(map, f)
+                fmt.Debug.fmt(map, f)?
             }
         }
     }
@@ -216,7 +216,7 @@ implement fmt.Debug for Value {
 
 /// The JSON text: on one line for `{}`, indented for `{:#}`.
 implement fmt.Display for Value {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         let pretty = f.alternate()
         var out = TextWriter { f: f }
         let result = if pretty {
@@ -226,7 +226,7 @@ implement fmt.Display for Value {
             var serializer = TextSerializer.new(&mut out)
             self.serialize(&mut serializer)
         }
-        result.mapErr(func(_) { fmt.Error })
+        result.mapErr(func(_) { fmt.Error })?
     }
 }
 
@@ -236,13 +236,11 @@ struct TextWriter<a, b> {
 }
 
 implement<a, b> io.BlockingWriter for TextWriter<a, b> {
-    func writeBlocking(&mut self, buf: &[uint8]) -> io.Result<uint> {
+    func writeBlocking(&mut self, buf: &[uint8]) raises io.Error -> uint {
         // Safety: the serializer only ever writes whole strings.
         let s = unsafe { fromUtf8Unchecked(buf) }
-        match self.f.writeStr(s) {
-            Ok(_) => Ok(buf.len())
-            Err(_) => Err(io.Error.from(io.ErrorKind.Other))
-        }
+        try { self.f.writeStr(s)? } except { raise io.Error.from(io.ErrorKind.Other) }
+        buf.len()
     }
-    func flushBlocking(&mut self) -> io.Result<()> { Ok(()) }
+    func flushBlocking(&mut self) raises io.Error {}
 }

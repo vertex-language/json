@@ -70,11 +70,11 @@ internal enum ParserNumber {
 }
 
 implement ParserNumber {
-    func visit<de, V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func visit<de, V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         match self {
-            ParserNumber.F64(x) => visitor.visitF64(x)
-            ParserNumber.U64(x) => visitor.visitU64(x)
-            ParserNumber.I64(x) => visitor.visitI64(x)
+            ParserNumber.F64(x) => visitor.visitF64(x)?
+            ParserNumber.U64(x) => visitor.visitU64(x)?
+            ParserNumber.I64(x) => visitor.visitI64(x)?
         }
     }
 
@@ -92,10 +92,10 @@ implement<de, R: Read<de>> Deserializer<R> {
     public func new(read: R) -> Deserializer<R> { Deserializer.make(read) }
 
     /// Checks that only whitespace is left. Call it after the last value.
-    public func end(&mut self) -> Result<()> {
+    public func end(&mut self) raises Error {
         match self.parseWhitespace()? {
-            Some(_) => Err(self.peekError(ErrorCode.TrailingCharacters))
-            None => Ok(())
+            Some(_) => raise self.peekError(ErrorCode.TrailingCharacters)
+            None => {}
         }
     }
 
@@ -106,16 +106,16 @@ implement<de, R: Read<de>> Deserializer<R> {
     }
 
     @inline
-    func peek(&mut self) -> Result<Option<uint8>> { self.read.peek() }
+    func peek(&mut self) raises Error -> Option<uint8> { self.read.peek()? }
 
     /// A zero byte stands for the end, where it makes no difference.
     @inline
-    func peekOrNull(&mut self) -> Result<uint8> { Ok(self.read.peek()?.unwrapOr(0)) }
+    func peekOrNull(&mut self) raises Error -> uint8 { self.read.peek()?.unwrapOr(0) }
 
     @inline
     func eatChar(&mut self) { self.read.discard() }
 
-    func nextCharOrNull(&mut self) -> Result<uint8> { Ok(self.read.next()?.unwrapOr(0)) }
+    func nextCharOrNull(&mut self) raises Error -> uint8 { self.read.next()?.unwrapOr(0) }
 
     func error(&self, reason: ErrorCode) -> Error {
         let position = self.read.position()
@@ -130,11 +130,8 @@ implement<de, R: Read<de>> Deserializer<R> {
     /// Fills in the position of an error from a visitor, which can't know
     /// it. It can be off by one: there's no telling whether the problem is
     /// the last byte taken or the next.
-    func placed<T>(&self, result: Result<T>) -> Result<T> {
-        match result {
-            Ok(v) => Ok(v)
-            Err(e) => Err(self.fixPosition(e))
-        }
+    func placed<T>(&self, result: Result<T>) raises Error -> T {
+        try { result? } except e { raise self.fixPosition(e) }
     }
 
     func fixPosition(&self, e: Error) -> Error {
@@ -146,107 +143,99 @@ implement<de, R: Read<de>> Deserializer<R> {
     }
 
     /// Skips whitespace and looks at what's after it.
-    func parseWhitespace(&mut self) -> Result<Option<uint8>> {
+    func parseWhitespace(&mut self) raises Error -> Option<uint8> {
         loop {
             match self.peek()? {
                 Some(b' ' | b'\n' | b'\t' | b'\r') => self.eatChar()
-                other => return Ok(other)
+                other => return other
             }
         }
     }
 
     /// Skips whitespace and looks at the value after it.
-    func peekValue(&mut self) -> Result<uint8> {
+    func peekValue(&mut self) raises Error -> uint8 {
         match self.parseWhitespace()? {
-            Some(b) => Ok(b)
-            None => Err(self.peekError(ErrorCode.EofWhileParsingValue))
+            Some(b) => b
+            None => raise self.peekError(ErrorCode.EofWhileParsingValue)
         }
     }
 
     /// The error for a value of the wrong type. The value is read, to say
     /// what it was.
     func peekInvalidType(&mut self, exp: &dyn Expected) -> Error {
-        let e = match self.peekOrNull().unwrapOr(0) {
-            b'n' => {
-                if let Err(e) = self.parseIdent(b"null") {
-                    return e
+        let e = try {
+            match self.peekOrNull().unwrapOr(0) {
+                b'n' => {
+                    self.parseIdent(b"null")?
+                    DeError.invalidType(Unexpected.Unit, exp)
                 }
-                DeError.invalidType(Unexpected.Unit, exp)
-            }
-            b't' => {
-                if let Err(e) = self.parseIdent(b"true") {
-                    return e
+                b't' => {
+                    self.parseIdent(b"true")?
+                    DeError.invalidType(Unexpected.Bool(true), exp)
                 }
-                DeError.invalidType(Unexpected.Bool(true), exp)
-            }
-            b'f' => {
-                if let Err(e) = self.parseIdent(b"false") {
-                    return e
+                b'f' => {
+                    self.parseIdent(b"false")?
+                    DeError.invalidType(Unexpected.Bool(false), exp)
                 }
-                DeError.invalidType(Unexpected.Bool(false), exp)
-            }
-            b'-' | b'0'..=b'9' => match self.parseAnyNumber() {
-                Ok(n) => n.invalidType(exp)
-                Err(e) => return e
-            }
-            b'"' => {
-                self.eatChar()
-                self.scratch.clear()
-                match self.read.parseStr(&mut self.scratch) {
-                    Ok(Reference.Borrowed(s)) => DeError.invalidType(Unexpected.Str(s), exp)
-                    Ok(Reference.Copied(s)) => DeError.invalidType(Unexpected.Str(s), exp)
-                    Err(e) => return e
+                b'-' | b'0'..=b'9' => self.parseAnyNumber()?.invalidType(exp)
+                b'"' => {
+                    self.eatChar()
+                    self.scratch.clear()
+                    match self.read.parseStr(&mut self.scratch)? {
+                        Reference.Borrowed(s) => DeError.invalidType(Unexpected.Str(s), exp)
+                        Reference.Copied(s) => DeError.invalidType(Unexpected.Str(s), exp)
+                    }
                 }
+                b'[' => DeError.invalidType(Unexpected.Seq, exp)
+                b'{' => DeError.invalidType(Unexpected.Map, exp)
+                _ => self.peekError(ErrorCode.ExpectedSomeValue)
             }
-            b'[' => DeError.invalidType(Unexpected.Seq, exp)
-            b'{' => DeError.invalidType(Unexpected.Map, exp)
-            _ => self.peekError(ErrorCode.ExpectedSomeValue)
+        } except e {
+            return e
         }
         self.fixPosition(e)
     }
 
     /// Reads one of the three words, whose first letter was seen.
-    func parseIdent(&mut self, ident: &[uint8]) -> Result<()> {
+    func parseIdent(&mut self, ident: &[uint8]) raises Error {
         self.eatChar()
-        self.parseRest(&ident[1..])
+        self.parseRest(&ident[1..])?
     }
 
-    func parseRest(&mut self, rest: &[uint8]) -> Result<()> {
+    func parseRest(&mut self, rest: &[uint8]) raises Error {
         for expected in rest {
             match self.read.next()? {
-                None => return Err(self.error(ErrorCode.EofWhileParsingValue))
+                None => raise self.error(ErrorCode.EofWhileParsingValue)
                 Some(b) => if b != *expected {
-                    return Err(self.error(ErrorCode.ExpectedSomeIdent))
+                    raise self.error(ErrorCode.ExpectedSomeIdent)
                 }
             }
         }
-        Ok(())
     }
 
     /// Reads a string whose opening quote was seen.
-    func visitString<V: Visitor<de>>(&mut self, visitor: V) -> Result<V.Value> {
+    func visitString<V: Visitor<de>>(&mut self, visitor: V) raises Error -> V.Value {
         self.eatChar()
         self.scratch.clear()
         match self.read.parseStr(&mut self.scratch)? {
-            Reference.Borrowed(s) => visitor.visitBorrowedStr(s)
-            Reference.Copied(s) => visitor.visitStr(s)
+            Reference.Borrowed(s) => visitor.visitBorrowedStr(s)?
+            Reference.Copied(s) => visitor.visitStr(s)?
         }
     }
 
     /// Goes one level into an array or object, unless it's too deep: the
     /// limit keeps hostile input from overflowing the stack.
-    func enter(&mut self) -> Result<()> {
+    func enter(&mut self) raises Error {
         @cfg(feature = "unboundedDepth")
         if self.disableLimit {
             self.eatChar()
-            return Ok(())
+            return
         }
         self.remainingDepth -= 1
         if self.remainingDepth == 0 {
-            return Err(self.peekError(ErrorCode.RecursionLimitExceeded))
+            raise self.peekError(ErrorCode.RecursionLimitExceeded)
         }
         self.eatChar()
-        Ok(())
     }
 
     func leave(&mut self) {
@@ -258,71 +247,68 @@ implement<de, R: Read<de>> Deserializer<R> {
     }
 
     /// Reads an array whose `[` was seen.
-    func visitArray<V: Visitor<de>>(&mut self, visitor: V) -> Result<V.Value> {
+    func visitArray<V: Visitor<de>>(&mut self, visitor: V) raises Error -> V.Value {
         self.enter()?
         let value = visitor.visitSeq(Elements { de: &mut *self, first: true })
         self.leave()
         let end = self.endSeq()
         let value = value?
         end?
-        Ok(value)
+        value
     }
 
     /// Reads an object whose `{` was seen.
-    func visitObject<V: Visitor<de>>(&mut self, visitor: V) -> Result<V.Value> {
+    func visitObject<V: Visitor<de>>(&mut self, visitor: V) raises Error -> V.Value {
         self.enter()?
         let value = visitor.visitMap(Entries { de: &mut *self, first: true })
         self.leave()
         let end = self.endMap()
         let value = value?
         end?
-        Ok(value)
+        value
     }
 
-    func parseObjectColon(&mut self) -> Result<()> {
+    func parseObjectColon(&mut self) raises Error {
         match self.parseWhitespace()? {
             Some(b':') => {
                 self.eatChar()
-                Ok(())
             }
-            Some(_) => Err(self.peekError(ErrorCode.ExpectedColon))
-            None => Err(self.peekError(ErrorCode.EofWhileParsingObject))
+            Some(_) => raise self.peekError(ErrorCode.ExpectedColon)
+            None => raise self.peekError(ErrorCode.EofWhileParsingObject)
         }
     }
 
-    func endSeq(&mut self) -> Result<()> {
+    func endSeq(&mut self) raises Error {
         match self.parseWhitespace()? {
             Some(b']') => {
                 self.eatChar()
-                Ok(())
             }
             Some(b',') => {
                 self.eatChar()
                 match self.parseWhitespace() {
-                    Ok(Some(b']')) => Err(self.peekError(ErrorCode.TrailingComma))
-                    _ => Err(self.peekError(ErrorCode.TrailingCharacters))
+                    Ok(Some(b']')) => raise self.peekError(ErrorCode.TrailingComma)
+                    _ => raise self.peekError(ErrorCode.TrailingCharacters)
                 }
             }
-            Some(_) => Err(self.peekError(ErrorCode.TrailingCharacters))
-            None => Err(self.peekError(ErrorCode.EofWhileParsingList))
+            Some(_) => raise self.peekError(ErrorCode.TrailingCharacters)
+            None => raise self.peekError(ErrorCode.EofWhileParsingList)
         }
     }
 
-    func endMap(&mut self) -> Result<()> {
+    func endMap(&mut self) raises Error {
         match self.parseWhitespace()? {
             Some(b'}') => {
                 self.eatChar()
-                Ok(())
             }
-            Some(b',') => Err(self.peekError(ErrorCode.TrailingComma))
-            Some(_) => Err(self.peekError(ErrorCode.TrailingCharacters))
-            None => Err(self.peekError(ErrorCode.EofWhileParsingObject))
+            Some(b',') => raise self.peekError(ErrorCode.TrailingComma)
+            Some(_) => raise self.peekError(ErrorCode.TrailingCharacters)
+            None => raise self.peekError(ErrorCode.EofWhileParsingObject)
         }
     }
 
     /// Skips a value without recursion, so its depth doesn't matter. The
     /// brackets still open are kept in `scratch`, the innermost apart.
-    func ignoreValue(&mut self) -> Result<()> {
+    func ignoreValue(&mut self) raises Error {
         self.scratch.clear()
         var enclosing: Option<uint8> = None
         loop {
@@ -361,11 +347,11 @@ implement<de, R: Read<de>> Deserializer<R> {
                     enclosing = Some(bracket)
                     true
                 }
-                _ => return Err(self.peekError(ErrorCode.ExpectedSomeValue))
+                _ => raise self.peekError(ErrorCode.ExpectedSomeValue)
             }
             var frame = match enclosing {
                 Some(b) => b
-                None => return Ok(())
+                None => return
             }
             var acceptComma = !opened
 
@@ -382,14 +368,14 @@ implement<de, R: Read<de>> Deserializer<R> {
                         if !acceptComma {
                             break
                         }
-                        return Err(self.peekError(if frame == b'[' { ErrorCode.ExpectedListCommaOrEnd } else { ErrorCode.ExpectedObjectCommaOrEnd }))
+                        raise self.peekError(if frame == b'[' { ErrorCode.ExpectedListCommaOrEnd } else { ErrorCode.ExpectedObjectCommaOrEnd })
                     }
-                    None => return Err(self.peekError(if frame == b'[' { ErrorCode.EofWhileParsingList } else { ErrorCode.EofWhileParsingObject }))
+                    None => raise self.peekError(if frame == b'[' { ErrorCode.EofWhileParsingList } else { ErrorCode.EofWhileParsingObject })
                 }
                 self.eatChar()
                 frame = match self.scratch.pop() {
                     Some(b) => b
-                    None => return Ok(())
+                    None => return
                 }
                 acceptComma = true
             }
@@ -397,8 +383,8 @@ implement<de, R: Read<de>> Deserializer<R> {
             if frame == b'{' {
                 match self.parseWhitespace()? {
                     Some(b'"') => self.eatChar()
-                    Some(_) => return Err(self.peekError(ErrorCode.KeyMustBeAString))
-                    None => return Err(self.peekError(ErrorCode.EofWhileParsingObject))
+                    Some(_) => raise self.peekError(ErrorCode.KeyMustBeAString)
+                    None => raise self.peekError(ErrorCode.EofWhileParsingObject)
                 }
                 self.read.ignoreStr()?
                 self.parseObjectColon()?
@@ -411,7 +397,7 @@ implement<de, R: Read<de>> Deserializer<R> {
 implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> {
     type Error = Error
 
-    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'n' => {
                 self.parseIdent(b"null")?
@@ -429,7 +415,7 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
                 @cfg(feature = "arbitraryPrecision")
                 {
                     let v = self.visitRawNumber(visitor)
-                    return self.placed(v)
+                    return self.placed(v)?
                 }
                 @cfg(not(feature = "arbitraryPrecision"))
                 self.parseAnyNumber()?.visit(visitor)
@@ -437,12 +423,12 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
             b'"' => self.visitString(visitor)
             b'[' => self.visitArray(visitor)
             b'{' => self.visitObject(visitor)
-            _ => Err(self.peekError(ErrorCode.ExpectedSomeValue))
+            _ => raise self.peekError(ErrorCode.ExpectedSomeValue)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b't' => {
                 self.parseIdent(b"true")?
@@ -452,50 +438,50 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
                 self.parseIdent(b"false")?
                 visitor.visitBool(false)
             }
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.readF32(visitor) }
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.readF32(visitor)? }
 
-    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeNumber(visitor) }
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeNumber(visitor)? }
 
-    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.readI128(visitor) }
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.readI128(visitor)? }
 
-    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.readU128(visitor) }
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.readU128(visitor)? }
 
-    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeStr(visitor) }
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeStr(visitor)? }
 
-    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'"' => self.visitString(visitor)
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeStr(visitor) }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeStr(visitor)? }
 
     /// Bytes are a string's, or an array's of numbers. A string can hold
     /// what `string` can't: invalid UTF-8, and lone surrogates.
-    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'"' => {
                 self.eatChar()
@@ -506,94 +492,94 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
                 }
             }
             b'[' => self.deserializeSeq(visitor)
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeBytes(visitor) }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeBytes(visitor)? }
 
-    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         match self.parseWhitespace()? {
             Some(b'n') => {
                 self.parseIdent(b"null")?
-                visitor.visitNone()
+                visitor.visitNone()?
             }
-            _ => visitor.visitSome(self)
+            _ => visitor.visitSome(self)?
         }
     }
 
-    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'n' => {
                 self.parseIdent(b"null")?
                 visitor.visitUnit()
             }
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeUnit(visitor)
+        self.deserializeUnit(visitor)?
     }
 
-    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        visitor.visitNewtypeStruct(self)
+        visitor.visitNewtypeStruct(self)?
     }
 
-    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'[' => self.visitArray(visitor)
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
-    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = len
-        self.deserializeSeq(visitor)
+        self.deserializeSeq(visitor)?
     }
 
-    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) raises Error -> V.Value {
         let _ = (name, len)
-        self.deserializeSeq(visitor)
+        self.deserializeSeq(visitor)?
     }
 
-    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         let value = match self.peekValue()? {
             b'{' => self.visitObject(visitor)
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
     /// A struct is an object, or an array of its fields in order.
-    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) raises Error -> V.Value {
         @cfg(feature = "rawValue")
         if name == RAW_VALUE_TOKEN {
             let v = self.visitRawValue(visitor)
-            return self.placed(v)
+            return self.placed(v)?
         }
         @cfg(feature = "arbitraryPrecision")
         if name == NUMBER_TOKEN {
             let v = self.visitRawNumber(visitor)
-            return self.placed(v)
+            return self.placed(v)?
         }
         let _ = (name, fields)
         let value = match self.peekValue()? {
             b'[' => self.visitArray(visitor)
             b'{' => self.visitObject(visitor)
-            _ => Err(self.peekInvalidType(&visitor))
+            _ => raise self.peekInvalidType(&visitor)
         }
-        self.placed(value)
+        self.placed(value)?
     }
 
     /// A variant is its name in quotes, or an object with the name as its
     /// only key and the data as the value.
-    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) raises Error -> V.Value {
         let _ = (name, variants)
         match self.parseWhitespace()? {
             Some(b'{') => {
@@ -604,23 +590,23 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for &a mut Deserializer<R> 
                 match self.parseWhitespace()? {
                     Some(b'}') => {
                         self.eatChar()
-                        Ok(value)
+                        value
                     }
-                    Some(_) => Err(self.error(ErrorCode.ExpectedSomeValue))
-                    None => Err(self.error(ErrorCode.EofWhileParsingObject))
+                    Some(_) => raise self.error(ErrorCode.ExpectedSomeValue)
+                    None => raise self.error(ErrorCode.EofWhileParsingObject)
                 }
             }
-            Some(b'"') => visitor.visitEnum(UnitVariant { de: self })
-            Some(_) => Err(self.peekError(ErrorCode.ExpectedSomeValue))
-            None => Err(self.peekError(ErrorCode.EofWhileParsingValue))
+            Some(b'"') => visitor.visitEnum(UnitVariant { de: self })?
+            Some(_) => raise self.peekError(ErrorCode.ExpectedSomeValue)
+            None => raise self.peekError(ErrorCode.EofWhileParsingValue)
         }
     }
 
-    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeStr(visitor) }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeStr(visitor)? }
 
-    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         self.ignoreValue()?
-        visitor.visitUnit()
+        visitor.visitUnit()?
     }
 }
 
@@ -633,22 +619,22 @@ struct Elements<a, R> {
 implement<a, de, R: Read<de>> SeqAccess<de> for Elements<a, R> {
     type Error = Error
 
-    func nextElementSeed<T: DeserializeSeed<de>>(&mut self, seed: T) -> Result<Option<T.Value>> {
+    func nextElementSeed<T: DeserializeSeed<de>>(&mut self, seed: T) raises Error -> Option<T.Value> {
         match self.de.parseWhitespace()? {
-            None => return Err(self.de.peekError(ErrorCode.EofWhileParsingList))
-            Some(b']') => return Ok(None)
+            None => raise self.de.peekError(ErrorCode.EofWhileParsingList)
+            Some(b']') => return None
             Some(_) if self.first => self.first = false
             Some(b',') => {
                 self.de.eatChar()
                 match self.de.parseWhitespace()? {
-                    Some(b']') => return Err(self.de.peekError(ErrorCode.TrailingComma))
+                    Some(b']') => raise self.de.peekError(ErrorCode.TrailingComma)
                     Some(_) => {}
-                    None => return Err(self.de.peekError(ErrorCode.EofWhileParsingValue))
+                    None => raise self.de.peekError(ErrorCode.EofWhileParsingValue)
                 }
             }
-            Some(_) => return Err(self.de.peekError(ErrorCode.ExpectedListCommaOrEnd))
+            Some(_) => raise self.de.peekError(ErrorCode.ExpectedListCommaOrEnd)
         }
-        Ok(Some(seed.deserialize(&mut *self.de)?))
+        Some(seed.deserialize(&mut *self.de)?)
     }
 }
 
@@ -661,33 +647,33 @@ struct Entries<a, R> {
 implement<a, de, R: Read<de>> MapAccess<de> for Entries<a, R> {
     type Error = Error
 
-    func nextKeySeed<K: DeserializeSeed<de>>(&mut self, seed: K) -> Result<Option<K.Value>> {
+    func nextKeySeed<K: DeserializeSeed<de>>(&mut self, seed: K) raises Error -> Option<K.Value> {
         match self.de.parseWhitespace()? {
-            None => return Err(self.de.peekError(ErrorCode.EofWhileParsingObject))
-            Some(b'}') => return Ok(None)
+            None => raise self.de.peekError(ErrorCode.EofWhileParsingObject)
+            Some(b'}') => return None
             Some(b) if self.first => {
                 self.first = false
                 if b != b'"' {
-                    return Err(self.de.peekError(ErrorCode.KeyMustBeAString))
+                    raise self.de.peekError(ErrorCode.KeyMustBeAString)
                 }
             }
             Some(b',') => {
                 self.de.eatChar()
                 match self.de.parseWhitespace()? {
                     Some(b'"') => {}
-                    Some(b'}') => return Err(self.de.peekError(ErrorCode.TrailingComma))
-                    Some(_) => return Err(self.de.peekError(ErrorCode.KeyMustBeAString))
-                    None => return Err(self.de.peekError(ErrorCode.EofWhileParsingValue))
+                    Some(b'}') => raise self.de.peekError(ErrorCode.TrailingComma)
+                    Some(_) => raise self.de.peekError(ErrorCode.KeyMustBeAString)
+                    None => raise self.de.peekError(ErrorCode.EofWhileParsingValue)
                 }
             }
-            Some(_) => return Err(self.de.peekError(ErrorCode.ExpectedObjectCommaOrEnd))
+            Some(_) => raise self.de.peekError(ErrorCode.ExpectedObjectCommaOrEnd)
         }
-        Ok(Some(seed.deserialize(MapKey { de: &mut *self.de })?))
+        Some(seed.deserialize(MapKey { de: &mut *self.de })?)
     }
 
-    func nextValueSeed<V: DeserializeSeed<de>>(&mut self, seed: V) -> Result<V.Value> {
+    func nextValueSeed<V: DeserializeSeed<de>>(&mut self, seed: V) raises Error -> V.Value {
         self.de.parseObjectColon()?
-        seed.deserialize(&mut *self.de)
+        seed.deserialize(&mut *self.de)?
     }
 }
 
@@ -700,31 +686,31 @@ implement<a, de, R: Read<de>> EnumAccess<de> for Variant<a, R> {
     type Error = Error
     type Variant = Variant<a, R>
 
-    func variantSeed<V: DeserializeSeed<de>>(self, seed: V) -> Result<(V.Value, Variant<a, R>)> {
+    func variantSeed<V: DeserializeSeed<de>>(self, seed: V) raises Error -> (V.Value, Variant<a, R>) {
         match self.de.parseWhitespace()? {
             Some(b'"') => {}
-            Some(b'}') => return Err(self.de.peekError(ErrorCode.ExpectedSomeValue))
-            Some(_) => return Err(self.de.peekError(ErrorCode.KeyMustBeAString))
-            None => return Err(self.de.peekError(ErrorCode.EofWhileParsingObject))
+            Some(b'}') => raise self.de.peekError(ErrorCode.ExpectedSomeValue)
+            Some(_) => raise self.de.peekError(ErrorCode.KeyMustBeAString)
+            None => raise self.de.peekError(ErrorCode.EofWhileParsingObject)
         }
         let name = seed.deserialize(MapKey { de: &mut *self.de })
         let name = self.de.placed(name)?
         self.de.parseObjectColon()?
-        Ok((name, self))
+        (name, self)
     }
 }
 
 implement<a, de, R: Read<de>> VariantAccess<de> for Variant<a, R> {
     type Error = Error
 
-    func unitVariant(self) -> Result<()> { Deserialize.deserialize(self.de) }
-    func newtypeVariantSeed<T: DeserializeSeed<de>>(self, seed: T) -> Result<T.Value> { seed.deserialize(self.de) }
-    func tupleVariant<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func unitVariant(self) raises Error { let _: () = Deserialize.deserialize(self.de)? }
+    func newtypeVariantSeed<T: DeserializeSeed<de>>(self, seed: T) raises Error -> T.Value { seed.deserialize(self.de)? }
+    func tupleVariant<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = len
-        self.de.deserializeSeq(visitor)
+        self.de.deserializeSeq(visitor)?
     }
-    func structVariant<V: Visitor<de>>(self, fields: &static [&static string], visitor: V) -> Result<V.Value> {
-        self.de.deserializeStruct("", fields, visitor)
+    func structVariant<V: Visitor<de>>(self, fields: &static [&static string], visitor: V) raises Error -> V.Value {
+        self.de.deserializeStruct("", fields, visitor)?
     }
 }
 
@@ -737,27 +723,27 @@ implement<a, de, R: Read<de>> EnumAccess<de> for UnitVariant<a, R> {
     type Error = Error
     type Variant = UnitVariant<a, R>
 
-    func variantSeed<V: DeserializeSeed<de>>(self, seed: V) -> Result<(V.Value, UnitVariant<a, R>)> {
+    func variantSeed<V: DeserializeSeed<de>>(self, seed: V) raises Error -> (V.Value, UnitVariant<a, R>) {
         let name = seed.deserialize(&mut *self.de)?
-        Ok((name, self))
+        (name, self)
     }
 }
 
 implement<a, de, R: Read<de>> VariantAccess<de> for UnitVariant<a, R> {
     type Error = Error
 
-    func unitVariant(self) -> Result<()> { Ok(()) }
-    func newtypeVariantSeed<T: DeserializeSeed<de>>(self, seed: T) -> Result<T.Value> {
+    func unitVariant(self) raises Error {}
+    func newtypeVariantSeed<T: DeserializeSeed<de>>(self, seed: T) raises Error -> T.Value {
         let _ = seed
-        Err(DeError.invalidType(Unexpected.UnitVariant, &"newtype variant"))
+        raise DeError.invalidType(Unexpected.UnitVariant, &"newtype variant")
     }
-    func tupleVariant<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func tupleVariant<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = (len, visitor)
-        Err(DeError.invalidType(Unexpected.UnitVariant, &"tuple variant"))
+        raise DeError.invalidType(Unexpected.UnitVariant, &"tuple variant")
     }
-    func structVariant<V: Visitor<de>>(self, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+    func structVariant<V: Visitor<de>>(self, fields: &static [&static string], visitor: V) raises Error -> V.Value {
         let _ = (fields, visitor)
-        Err(DeError.invalidType(Unexpected.UnitVariant, &"struct variant"))
+        raise DeError.invalidType(Unexpected.UnitVariant, &"struct variant")
     }
 }
 
@@ -769,22 +755,21 @@ struct MapKey<a, R> {
 
 implement<a, de, R: Read<de>> MapKey<a, R> {
     /// Checks that a number follows the quote.
-    func beginNumber(&mut self) -> Result<()> {
+    func beginNumber(&mut self) raises Error {
         self.de.eatChar()
         match self.de.peek()? {
-            Some(b'0'..=b'9' | b'-') => Ok(())
-            _ => Err(self.de.error(ErrorCode.ExpectedNumericKey))
+            Some(b'0'..=b'9' | b'-') => {}
+            _ => raise self.de.error(ErrorCode.ExpectedNumericKey)
         }
     }
 
     /// Takes the quote after a number.
-    func endNumber(&mut self) -> Result<()> {
+    func endNumber(&mut self) raises Error {
         match self.de.peek()? {
             Some(b'"') => {
                 self.de.eatChar()
-                Ok(())
             }
-            _ => Err(self.de.peekError(ErrorCode.ExpectedDoubleQuote))
+            _ => raise self.de.peekError(ErrorCode.ExpectedDoubleQuote)
         }
     }
 }
@@ -792,12 +777,12 @@ implement<a, de, R: Read<de>> MapKey<a, R> {
 implement<a, de, R: Read<de>> SerialDeserializer<de> for MapKey<a, R> {
     type Error = Error
 
-    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.de.visitString(visitor) }
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.de.visitString(visitor)? }
 
-    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         self.de.eatChar()
         let value = match self.de.peek()? {
-            None => return Err(self.de.peekError(ErrorCode.EofWhileParsingValue))
+            None => raise self.de.peekError(ErrorCode.EofWhileParsingValue)
             Some(b't') => {
                 self.de.parseIdent(b"true\"")?
                 visitor.visitBool(true)
@@ -808,160 +793,161 @@ implement<a, de, R: Read<de>> SerialDeserializer<de> for MapKey<a, R> {
             }
             Some(_) => {
                 self.de.scratch.clear()
-                match self.de.read.parseStr(&mut self.de.scratch)? {
-                    Reference.Borrowed(s) => Err(DeError.invalidType(Unexpected.Str(s), &visitor))
-                    Reference.Copied(s) => Err(DeError.invalidType(Unexpected.Str(s), &visitor))
+                let e = match self.de.read.parseStr(&mut self.de.scratch)? {
+                    Reference.Borrowed(s) => DeError.invalidType(Unexpected.Str(s), &visitor)
+                    Reference.Copied(s) => DeError.invalidType(Unexpected.Str(s), &visitor)
                 }
+                raise self.de.fixPosition(e)
             }
         }
-        self.de.placed(value)
+        self.de.placed(value)?
     }
 
-    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeI8(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeI16(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeI32(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeI64(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeU8(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeU16(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeU32(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeU64(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeF32(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeF64(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeI128(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         var this = self
         this.beginNumber()?
         let value = (&mut *this.de).deserializeU128(visitor)?
         this.endNumber()?
-        Ok(value)
+        value
     }
 
-    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 
-    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.de.deserializeBytes(visitor) }
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.de.deserializeBytes(visitor)? }
 
-    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.de.deserializeBytes(visitor) }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.de.deserializeBytes(visitor)? }
 
     /// A key is never null.
-    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { visitor.visitSome(self) }
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { visitor.visitSome(self)? }
 
-    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
 
-    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        visitor.visitNewtypeStruct(self)
+        visitor.visitNewtypeStruct(self)?
     }
 
-    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = len
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
 
-    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) raises Error -> V.Value {
         let _ = (name, len)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
 
-    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) raises Error -> V.Value {
         let _ = (name, fields)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
 
-    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> { self.de.deserializeEnum(name, variants, visitor) }
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) raises Error -> V.Value { self.de.deserializeEnum(name, variants, visitor)? }
 }
 
 /// Reads values of type `T` one after another, from `Deserializer.intoIter`.
@@ -986,10 +972,10 @@ implement<de, R: Read<de>, T: Deserialize<de>> StreamDeserializer<de, R, T> {
     /// that it can be tried again with more.
     public func byteOffset(&self) -> uint { self.offset }
 
-    func checkEndOfValue(&mut self) -> Result<()> {
+    func checkEndOfValue(&mut self) raises Error {
         match self.de.peek()? {
-            None | Some(b' ' | b'\n' | b'\t' | b'\r' | b'"' | b'[' | b']' | b'{' | b'}' | b',' | b':') => Ok(())
-            Some(_) => Err(self.de.peekError(ErrorCode.TrailingCharacters))
+            None | Some(b' ' | b'\n' | b'\t' | b'\r' | b'"' | b'[' | b']' | b'{' | b'}' | b',' | b':') => {}
+            Some(_) => raise self.de.peekError(ErrorCode.TrailingCharacters)
         }
     }
 }

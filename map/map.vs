@@ -174,7 +174,7 @@ implement<K: Hash, V: Hash> Hash for Map<K, V> {
 }
 
 implement<K: fmt.Debug, V: fmt.Debug> fmt.Debug for Map<K, V> {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { self.map.fmt(f) }
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error { self.map.fmt(f)? }
 }
 
 @cfg(not(feature = "preserveOrder"))
@@ -238,12 +238,12 @@ implement<a, K, V> IntoIterator for &a mut Map<K, V> {
 }
 
 implement<K: Serialize, V: Serialize> Serialize for Map<K, V> {
-    func serialize<S: Serializer>(&self, serializer: S) -> Result<S.Ok, S.Error> {
+    func serialize<S: Serializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var map = serializer.serializeMap(Some(self.map.len()))?
         for (key, value) in &self.map {
             map.serializeEntry(key, value)?
         }
-        map.end()
+        map.end()?
     }
 }
 
@@ -254,49 +254,49 @@ struct MapVisitor<K, V> {
 @cfg(not(feature = "preserveOrder"))
 implement<de, K: Deserialize<de> + Ord, V: Deserialize<de>> Visitor<de> for MapVisitor<K, V> {
     type Value = Map<K, V>
-    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr("a map") }
-    func visitUnit<E: Error>(self) -> Result<Map<K, V>, E> { Ok(Map.new()) }
-    func visitMap<A: MapAccess<de>>(self, map: A) -> Result<Map<K, V>, A.Error> { readEntries(map) }
+    func expecting(&self, f: &mut fmt.Formatter) raises fmt.Error { f.writeStr("a map")? }
+    func visitUnit<E: Error>(self) raises E -> Map<K, V> { Map.new() }
+    func visitMap<A: MapAccess<de>>(self, map: A) raises A.Error -> Map<K, V> { readEntries(map)? }
 }
 
 @cfg(feature = "preserveOrder")
 implement<de, K: Deserialize<de> + Ord + Hash, V: Deserialize<de>> Visitor<de> for MapVisitor<K, V> {
     type Value = Map<K, V>
-    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr("a map") }
-    func visitUnit<E: Error>(self) -> Result<Map<K, V>, E> { Ok(Map.new()) }
-    func visitMap<A: MapAccess<de>>(self, map: A) -> Result<Map<K, V>, A.Error> { readEntries(map) }
+    func expecting(&self, f: &mut fmt.Formatter) raises fmt.Error { f.writeStr("a map")? }
+    func visitUnit<E: Error>(self) raises E -> Map<K, V> { Map.new() }
+    func visitMap<A: MapAccess<de>>(self, map: A) raises A.Error -> Map<K, V> { readEntries(map)? }
 }
 
 @cfg(not(feature = "preserveOrder"))
-internal func readEntries<de, K: Deserialize<de> + Ord, V: Deserialize<de>, A: MapAccess<de>>(map: A) -> Result<Map<K, V>, A.Error> {
+internal func readEntries<de, K: Deserialize<de> + Ord, V: Deserialize<de>, A: MapAccess<de>>(map: A) raises A.Error -> Map<K, V> {
     var map = map
     var entries: Vec<(K, V)> = Vec.new()
     while let Some(entry) = map.nextEntry()? {
         entries.push(entry)
     }
-    Ok(entries.intoIter().collect())
+    entries.intoIter().collect()
 }
 
 @cfg(feature = "preserveOrder")
-internal func readEntries<de, K: Deserialize<de> + Ord + Hash, V: Deserialize<de>, A: MapAccess<de>>(map: A) -> Result<Map<K, V>, A.Error> {
+internal func readEntries<de, K: Deserialize<de> + Ord + Hash, V: Deserialize<de>, A: MapAccess<de>>(map: A) raises A.Error -> Map<K, V> {
     var map = map
     var out = Map.new()
     while let Some((k, v)) = map.nextEntry()? {
         out.insert(k, v)
     }
-    Ok(out)
+    out
 }
 
 @cfg(not(feature = "preserveOrder"))
 implement<de, K: Deserialize<de> + Ord, V: Deserialize<de>> Deserialize<de> for Map<K, V> {
-    func deserialize<D: Deserializer<de>>(deserializer: D) -> Result<Map<K, V>, D.Error> {
-        deserializer.deserializeMap(MapVisitor { marker: PhantomData })
+    func deserialize<D: Deserializer<de>>(deserializer: D) raises D.Error -> Map<K, V> {
+        deserializer.deserializeMap(MapVisitor { marker: PhantomData })?
     }
 }
 
 @cfg(feature = "preserveOrder")
 implement<de, K: Deserialize<de> + Ord + Hash, V: Deserialize<de>> Deserialize<de> for Map<K, V> {
-    func deserialize<D: Deserializer<de>>(deserializer: D) -> Result<Map<K, V>, D.Error> {
-        deserializer.deserializeMap(MapVisitor { marker: PhantomData })
+    func deserialize<D: Deserializer<de>>(deserializer: D) raises D.Error -> Map<K, V> {
+        deserializer.deserializeMap(MapVisitor { marker: PhantomData })?
     }
 }

@@ -71,11 +71,10 @@ struct Scratch {
 }
 
 implement fmt.Write for Scratch {
-    func writeStr(&mut self, s: &string) -> fmt.Result {
+    func writeStr(&mut self, s: &string) raises fmt.Error {
         let bytes = s.asBytes()
         self.buf[self.len..self.len + bytes.len()].copyFromSlice(bytes)
         self.len += bytes.len()
-        Ok(())
     }
 }
 

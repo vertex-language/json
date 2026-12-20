@@ -9,9 +9,8 @@ import { Deserialize, Deserializer as SerialDeserializer, Serialize, Serializer 
 import { Deserializer, NUMBER_TOKEN, ParserNumber } from "json/de"
 @cfg(feature = "arbitraryPrecision")
 import { RawMapAccess } from "json/de"
-import { Error, Result } from "json/error"
+import { Error } from "json/error"
 import { formatF64 } from "json/ser"
-import { Result as CoreResult } from "result"
 
 /// A JSON number: an integer, or a finite float (or exact source text with
 /// `features arbitraryPrecision`).
@@ -112,11 +111,11 @@ implement Number {
         if x.isFinite() { Some(x) } else { None }
     }
 
-    func visit<de, V: Visitor<de>>(&self, visitor: V) -> Result<V.Value> {
+    func visit<de, V: Visitor<de>>(&self, visitor: V) raises Error -> V.Value {
         match self.n {
-            N.PosInt(n) => visitor.visitU64(n)
-            N.NegInt(n) => visitor.visitI64(n)
-            N.Float(x) => visitor.visitF64(x)
+            N.PosInt(n) => visitor.visitU64(n)?
+            N.NegInt(n) => visitor.visitI64(n)?
+            N.Float(x) => visitor.visitF64(x)?
         }
     }
 
@@ -151,17 +150,11 @@ implement Number {
     }
 
     public func asI64(&self) -> Option<int64> {
-        match self.n.asStr().parse<int64>() {
-            Ok(v) => Some(v)
-            Err(_) => None
-        }
+        self.n.asStr().parse<int64>().ok()
     }
 
     public func asU64(&self) -> Option<uint64> {
-        match self.n.asStr().parse<uint64>() {
-            Ok(v) => Some(v)
-            Err(_) => None
-        }
+        self.n.asStr().parse<uint64>().ok()
     }
 
     public func asF64(&self) -> Option<float64> {
@@ -174,17 +167,11 @@ implement Number {
     }
 
     public func asI128(&self) -> Option<int128> {
-        match self.n.asStr().parse<int128>() {
-            Ok(v) => Some(v)
-            Err(_) => None
-        }
+        self.n.asStr().parse<int128>().ok()
     }
 
     public func asU128(&self) -> Option<uint128> {
-        match self.n.asStr().parse<uint128>() {
-            Ok(v) => Some(v)
-            Err(_) => None
-        }
+        self.n.asStr().parse<uint128>().ok()
     }
 
     public func fromF64(x: float64) -> Option<Number> {
@@ -204,16 +191,16 @@ implement Number {
         }
     }
 
-    func visit<de, V: Visitor<de>>(&self, visitor: V) -> Result<V.Value> {
+    func visit<de, V: Visitor<de>>(&self, visitor: V) raises Error -> V.Value {
         if let Some(u) = self.asU64() {
-            return visitor.visitU64(u)
+            return visitor.visitU64(u)?
         }
         if let Some(i) = self.asI64() {
-            return visitor.visitI64(i)
+            return visitor.visitI64(i)?
         }
         match self.asF64() {
-            Some(f) => visitor.visitF64(f)
-            None => visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n.clone()))
+            Some(f) => visitor.visitF64(f)?
+            None => visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n.clone()))?
         }
     }
 
@@ -263,61 +250,61 @@ implement Hash for Number {
 
 @cfg(not(feature = "arbitraryPrecision"))
 implement fmt.Display for Number {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         match self.n {
-            N.PosInt(n) => fmt.Display.fmt(&n, f)
-            N.NegInt(n) => fmt.Display.fmt(&n, f)
-            N.Float(x) => f.writeStr(formatF64(x).asStr())
+            N.PosInt(n) => fmt.Display.fmt(&n, f)?
+            N.NegInt(n) => fmt.Display.fmt(&n, f)?
+            N.Float(x) => f.writeStr(formatF64(x).asStr())?
         }
     }
 }
 
 @cfg(feature = "arbitraryPrecision")
 implement fmt.Display for Number {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr(self.n.asStr()) }
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error { f.writeStr(self.n.asStr())? }
 }
 
 implement fmt.Debug for Number {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { write(f, "Number({self})") }
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error { write(f, "Number({self})")? }
 }
 
 @cfg(not(feature = "arbitraryPrecision"))
 implement FromStr for Number {
     type Err = Error
-    func fromStr(s: &string) -> Result<Number> {
-        Ok(Number { n: match Deserializer.fromStr(s).parseWholeNumber()? {
+    func fromStr(s: &string) raises Error -> Number {
+        Number { n: match Deserializer.fromStr(s).parseWholeNumber()? {
             ParserNumber.F64(x) => N.Float(x)
             ParserNumber.U64(n) => N.PosInt(n)
             ParserNumber.I64(n) => N.NegInt(n)
-        } })
+        } }
     }
 }
 
 @cfg(feature = "arbitraryPrecision")
 implement FromStr for Number {
     type Err = Error
-    func fromStr(s: &string) -> Result<Number> {
-        Ok(Number { n: Deserializer.fromStr(s).parseRawWholeNumber()? })
+    func fromStr(s: &string) raises Error -> Number {
+        Number { n: Deserializer.fromStr(s).parseRawWholeNumber()? }
     }
 }
 
 @cfg(not(feature = "arbitraryPrecision"))
 implement Serialize for Number {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> CoreResult<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         match self.n {
-            N.PosInt(n) => serializer.serializeU64(n)
-            N.NegInt(n) => serializer.serializeI64(n)
-            N.Float(x) => serializer.serializeF64(x)
+            N.PosInt(n) => serializer.serializeU64(n)?
+            N.NegInt(n) => serializer.serializeI64(n)?
+            N.Float(x) => serializer.serializeF64(x)?
         }
     }
 }
 
 @cfg(feature = "arbitraryPrecision")
 implement Serialize for Number {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> CoreResult<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var state = serializer.serializeStruct(NUMBER_TOKEN, 1)?
         state.serializeField(NUMBER_TOKEN, self.n.asStr())?
-        state.end()
+        state.end()?
     }
 }
 
@@ -325,270 +312,270 @@ struct NumberVisitor
 
 implement<de> Visitor<de> for NumberVisitor {
     type Value = Number
-    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr("a JSON number") }
-    func visitI64<E: DeError>(self, v: int64) -> CoreResult<Number, E> { Ok(Number.from(v)) }
-    func visitU64<E: DeError>(self, v: uint64) -> CoreResult<Number, E> { Ok(Number.from(v)) }
-    func visitI128<E: DeError>(self, v: int128) -> CoreResult<Number, E> { Number.fromI128(v).okOrElse(func() { E.custom("JSON number out of range") }) }
-    func visitU128<E: DeError>(self, v: uint128) -> CoreResult<Number, E> { Number.fromU128(v).okOrElse(func() { E.custom("JSON number out of range") }) }
-    func visitF64<E: DeError>(self, v: float64) -> CoreResult<Number, E> { Number.fromF64(v).okOrElse(func() { E.custom("not a JSON number") }) }
+    func expecting(&self, f: &mut fmt.Formatter) raises fmt.Error { f.writeStr("a JSON number")? }
+    func visitI64<E: DeError>(self, v: int64) raises E -> Number { Number.from(v) }
+    func visitU64<E: DeError>(self, v: uint64) raises E -> Number { Number.from(v) }
+    func visitI128<E: DeError>(self, v: int128) raises E -> Number { Number.fromI128(v).okOrElse(func() { E.custom("JSON number out of range") })? }
+    func visitU128<E: DeError>(self, v: uint128) raises E -> Number { Number.fromU128(v).okOrElse(func() { E.custom("JSON number out of range") })? }
+    func visitF64<E: DeError>(self, v: float64) raises E -> Number { Number.fromF64(v).okOrElse(func() { E.custom("not a JSON number") })? }
 
     @cfg(feature = "arbitraryPrecision")
-    func visitMap<A: MapAccess<de>>(self, var map: A) -> CoreResult<Number, A.Error> {
+    func visitMap<A: MapAccess<de>>(self, var map: A) raises A.Error -> Number {
         let key: Option<String> = map.nextKey()?
         match key {
             Some(k) if k.asStr() == NUMBER_TOKEN => {
                 let s: String = map.nextValue()?
-                Ok(Number { n: s })
+                Number { n: s }
             }
-            _ => Err(DeError.custom("invalid number"))
+            _ => raise DeError.custom("invalid number")
         }
     }
 }
 
 @cfg(not(feature = "arbitraryPrecision"))
 implement<de> Deserialize<de> for Number {
-    func deserialize<D: SerialDeserializer<de>>(deserializer: D) -> CoreResult<Number, D.Error> { deserializer.deserializeAny(NumberVisitor) }
+    func deserialize<D: SerialDeserializer<de>>(deserializer: D) raises D.Error -> Number { deserializer.deserializeAny(NumberVisitor)? }
 }
 
 @cfg(feature = "arbitraryPrecision")
 implement<de> Deserialize<de> for Number {
-    func deserialize<D: SerialDeserializer<de>>(deserializer: D) -> CoreResult<Number, D.Error> {
-        deserializer.deserializeStruct(NUMBER_TOKEN, &[NUMBER_TOKEN], NumberVisitor)
+    func deserialize<D: SerialDeserializer<de>>(deserializer: D) raises D.Error -> Number {
+        deserializer.deserializeStruct(NUMBER_TOKEN, &[NUMBER_TOKEN], NumberVisitor)?
     }
 }
 
 implement<de> SerialDeserializer<de> for Number {
     type Error = Error
-    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.visit(visitor) }
-    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.visit(visitor)? }
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI8(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI8(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI16(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI16(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU8(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU8(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU16(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU16(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeF32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeF32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeF64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeF64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI128(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI128(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU128(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU128(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = len
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) raises Error -> V.Value {
         let _ = (name, len)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
         if name == NUMBER_TOKEN {
-            return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n))
+            return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n))?
         }
         let _ = (name, fields)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) raises Error -> V.Value {
         let _ = (name, variants)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 }
 
 implement<a, de> SerialDeserializer<de> for &a Number {
     type Error = Error
-    func deserializeAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.visit(visitor) }
-    func deserializeBool<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeI8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.visit(visitor)? }
+    func deserializeBool<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeI8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI8(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI8(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI16(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI16(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU8<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU8<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU8(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU8(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU16<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU16<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU16(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU16(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeF32<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF32<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeF32(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeF32(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeF64<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeF64<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeF64(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeF64(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeI128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeI128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeI128(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeI128(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeU128<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> {
+    func deserializeU128<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
-        return Deserializer.fromStr(self.n.asStr()).deserializeU128(visitor)
+        return Deserializer.fromStr(self.n.asStr()).deserializeU128(visitor)?
         @cfg(not(feature = "arbitraryPrecision"))
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeChar<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeStr<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeString<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeBytes<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeOption<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeUnit<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeChar<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeStr<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeString<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeBytes<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeByteBuf<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeOption<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeUnit<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeUnitStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) -> Result<V.Value> {
+    func deserializeNewtypeStruct<V: Visitor<de>>(self, name: &static string, visitor: V) raises Error -> V.Value {
         let _ = name
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeSeq<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeSeq<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeTuple<V: Visitor<de>>(self, len: uint, visitor: V) raises Error -> V.Value {
         let _ = len
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) -> Result<V.Value> {
+    func deserializeTupleStruct<V: Visitor<de>>(self, name: &static string, len: uint, visitor: V) raises Error -> V.Value {
         let _ = (name, len)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeMap<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeMap<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeStruct<V: Visitor<de>>(self, name: &static string, fields: &static [&static string], visitor: V) raises Error -> V.Value {
         @cfg(feature = "arbitraryPrecision")
         if name == NUMBER_TOKEN {
-            return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n.clone()))
+            return visitor.visitMap(RawMapAccess.owned(NUMBER_TOKEN, self.n.clone()))?
         }
         let _ = (name, fields)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) -> Result<V.Value> {
+    func deserializeEnum<V: Visitor<de>>(self, name: &static string, variants: &static [&static string], visitor: V) raises Error -> V.Value {
         let _ = (name, variants)
-        self.deserializeAny(visitor)
+        self.deserializeAny(visitor)?
     }
-    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
-    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) -> Result<V.Value> { self.deserializeAny(visitor) }
+    func deserializeIdentifier<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
+    func deserializeIgnoredAny<V: Visitor<de>>(self, visitor: V) raises Error -> V.Value { self.deserializeAny(visitor)? }
 }
 
 @cfg(not(feature = "arbitraryPrecision"))

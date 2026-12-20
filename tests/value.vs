@@ -123,9 +123,9 @@ func debugText() {
 struct Fail
 
 implement fmt.Write for Fail {
-    func writeStr(&mut self, s: &string) -> fmt.Result {
+    func writeStr(&mut self, s: &string) raises fmt.Error {
         let _ = s
-        Err(fmt.Error)
+        raise fmt.Error
     }
 }
 

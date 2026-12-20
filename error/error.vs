@@ -115,6 +115,8 @@ implement Error {
         Error { inner: Box.new(ErrorImpl { code, line, column }) }
     }
 
+    /// `?` can't do this by itself: a `From` besides `Error`'s own would leave
+    /// the error of a visitor's generic methods unknown.
     internal func io(e: io.Error) -> Error { Error.syntax(ErrorCode.Io(e), 0, 0) }
 
     /// Says where an error from a type's `Deserialize` happened: the type
@@ -150,10 +152,10 @@ implement From<Error> for io.Error {
 }
 
 implement fmt.Display for ErrorCode {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         f.writeStr(match self {
             ErrorCode.Message(msg) => msg.asStr()
-            ErrorCode.Io(e) => return fmt.Display.fmt(e, f)
+            ErrorCode.Io(e) => return fmt.Display.fmt(e, f)?
             ErrorCode.EofWhileParsingList => "EOF while parsing a list"
             ErrorCode.EofWhileParsingObject => "EOF while parsing an object"
             ErrorCode.EofWhileParsingString => "EOF while parsing a string"
@@ -177,25 +179,25 @@ implement fmt.Display for ErrorCode {
             ErrorCode.TrailingCharacters => "trailing characters"
             ErrorCode.UnexpectedEndOfHexEscape => "unexpected end of hex escape"
             ErrorCode.RecursionLimitExceeded => "recursion limit exceeded"
-        })
+        })?
     }
 }
 
 implement fmt.Display for Error {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         if self.inner.line == 0 {
-            fmt.Display.fmt(&self.inner.code, f)
+            fmt.Display.fmt(&self.inner.code, f)?
         } else {
-            write(f, "{} at line {} column {}", self.inner.code, self.inner.line, self.inner.column)
+            write(f, "{} at line {} column {}", self.inner.code, self.inner.line, self.inner.column)?
         }
     }
 }
 
 // `unwrap` shows this one, so it's kept short.
 implement fmt.Debug for Error {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         let text = format("{}", self.inner.code)
-        write(f, "Error({text:?}, line: {}, column: {})", self.inner.line, self.inner.column)
+        write(f, "Error({text:?}, line: {}, column: {})", self.inner.line, self.inner.column)?
     }
 }
 
@@ -228,11 +230,11 @@ implement SerError for Error {
 struct JsonUnexpected<a>(Unexpected<a>)
 
 implement<a> fmt.Display for JsonUnexpected<a> {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result {
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error {
         match self.0 {
-            Unexpected.Unit => f.writeStr("null")
-            Unexpected.Float(x) => write(f, "floating point `{}`", formatF64(x).asStr())
-            other => fmt.Display.fmt(&other, f)
+            Unexpected.Unit => f.writeStr("null")?
+            Unexpected.Float(x) => write(f, "floating point `{}`", formatF64(x).asStr())?
+            other => fmt.Display.fmt(&other, f)?
         }
     }
 }

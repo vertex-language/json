@@ -5,7 +5,7 @@ import "fmt"
 import "io"
 import { Impossible, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple, SerializeTupleStruct, SerializeTupleVariant } from "serial/ser"
 import { Serialize, Serializer as SerialSerializer } from "serial"
-import { Error, ErrorCode, Result } from "json/error"
+import { Error, ErrorCode } from "json/error"
 
 /// Writes values as JSON to `writer`, laid out by `formatter`.
 ///
@@ -40,18 +40,18 @@ implement<W: io.BlockingWriter, F: Formatter> Serializer<W, F> {
     public func intoInner(self) -> W { self.writer }
 
     /// Writes `{"Variant":`, how an enum's variant with data starts.
-    func beginVariant(&mut self, variant: &string) -> Result<()> {
+    func beginVariant(&mut self, variant: &string) raises Error {
         self.formatter.beginObject(&mut self.writer).mapErr(Error.io)?
         self.formatter.beginObjectKey(&mut self.writer, true).mapErr(Error.io)?
         writeEscapedStr(&mut self.writer, &mut self.formatter, variant).mapErr(Error.io)?
         self.formatter.endObjectKey(&mut self.writer).mapErr(Error.io)?
-        self.formatter.beginObjectValue(&mut self.writer).mapErr(Error.io)
+        self.formatter.beginObjectValue(&mut self.writer).mapErr(Error.io)?
     }
 
     /// Writes the `}` that `beginVariant` needs.
-    func endVariant(&mut self) -> Result<()> {
+    func endVariant(&mut self) raises Error {
         self.formatter.endObjectValue(&mut self.writer).mapErr(Error.io)?
-        self.formatter.endObject(&mut self.writer).mapErr(Error.io)
+        self.formatter.endObject(&mut self.writer).mapErr(Error.io)?
     }
 }
 
@@ -67,144 +67,144 @@ implement<a, W: io.BlockingWriter, F: Formatter> SerialSerializer for &a mut Ser
     type SerializeStructVariant = Compound<a, W, F>
 
     @inline
-    func serializeBool(self, v: bool) -> Result<()> { self.formatter.writeBool(&mut self.writer, v).mapErr(Error.io) }
+    func serializeBool(self, v: bool) raises Error { self.formatter.writeBool(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeI8(self, v: int8) -> Result<()> { self.formatter.writeI8(&mut self.writer, v).mapErr(Error.io) }
+    func serializeI8(self, v: int8) raises Error { self.formatter.writeI8(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeI16(self, v: int16) -> Result<()> { self.formatter.writeI16(&mut self.writer, v).mapErr(Error.io) }
+    func serializeI16(self, v: int16) raises Error { self.formatter.writeI16(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeI32(self, v: int32) -> Result<()> { self.formatter.writeI32(&mut self.writer, v).mapErr(Error.io) }
+    func serializeI32(self, v: int32) raises Error { self.formatter.writeI32(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeI64(self, v: int64) -> Result<()> { self.formatter.writeI64(&mut self.writer, v).mapErr(Error.io) }
+    func serializeI64(self, v: int64) raises Error { self.formatter.writeI64(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeU8(self, v: uint8) -> Result<()> { self.formatter.writeU8(&mut self.writer, v).mapErr(Error.io) }
+    func serializeU8(self, v: uint8) raises Error { self.formatter.writeU8(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeU16(self, v: uint16) -> Result<()> { self.formatter.writeU16(&mut self.writer, v).mapErr(Error.io) }
+    func serializeU16(self, v: uint16) raises Error { self.formatter.writeU16(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeU32(self, v: uint32) -> Result<()> { self.formatter.writeU32(&mut self.writer, v).mapErr(Error.io) }
+    func serializeU32(self, v: uint32) raises Error { self.formatter.writeU32(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeU64(self, v: uint64) -> Result<()> { self.formatter.writeU64(&mut self.writer, v).mapErr(Error.io) }
+    func serializeU64(self, v: uint64) raises Error { self.formatter.writeU64(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeI128(self, v: int128) -> Result<()> { self.formatter.writeI128(&mut self.writer, v).mapErr(Error.io) }
+    func serializeI128(self, v: int128) raises Error { self.formatter.writeI128(&mut self.writer, v).mapErr(Error.io)? }
 
     @inline
-    func serializeU128(self, v: uint128) -> Result<()> { self.formatter.writeU128(&mut self.writer, v).mapErr(Error.io) }
+    func serializeU128(self, v: uint128) raises Error { self.formatter.writeU128(&mut self.writer, v).mapErr(Error.io)? }
 
     /// JSON has no infinity or NaN, so they become `null`.
-    func serializeF32(self, v: float32) -> Result<()> {
+    func serializeF32(self, v: float32) raises Error {
         if v.isFinite() {
-            self.formatter.writeF32(&mut self.writer, v).mapErr(Error.io)
+            self.formatter.writeF32(&mut self.writer, v).mapErr(Error.io)?
         } else {
-            self.serializeUnit()
+            self.serializeUnit()?
         }
     }
 
     /// JSON has no infinity or NaN, so they become `null`.
-    func serializeF64(self, v: float64) -> Result<()> {
+    func serializeF64(self, v: float64) raises Error {
         if v.isFinite() {
-            self.formatter.writeF64(&mut self.writer, v).mapErr(Error.io)
+            self.formatter.writeF64(&mut self.writer, v).mapErr(Error.io)?
         } else {
-            self.serializeUnit()
+            self.serializeUnit()?
         }
     }
 
-    func serializeChar(self, v: char) -> Result<()> {
+    func serializeChar(self, v: char) raises Error {
         var buf: [uint8; 4] = [0; 4]
-        self.serializeStr(v.encodeUtf8(&mut buf))
+        self.serializeStr(v.encodeUtf8(&mut buf))?
     }
 
     @inline
-    func serializeStr(self, v: &string) -> Result<()> {
-        writeEscapedStr(&mut self.writer, &mut self.formatter, v).mapErr(Error.io)
+    func serializeStr(self, v: &string) raises Error {
+        writeEscapedStr(&mut self.writer, &mut self.formatter, v).mapErr(Error.io)?
     }
 
-    func serializeBytes(self, v: &[uint8]) -> Result<()> {
-        self.formatter.writeByteArray(&mut self.writer, v).mapErr(Error.io)
+    func serializeBytes(self, v: &[uint8]) raises Error {
+        self.formatter.writeByteArray(&mut self.writer, v).mapErr(Error.io)?
     }
 
-    func serializeNone(self) -> Result<()> { self.serializeUnit() }
-    func serializeSome<T: ?Sized + Serialize>(self, value: &T) -> Result<()> { value.serialize(self) }
-    func serializeUnit(self) -> Result<()> { self.formatter.writeNull(&mut self.writer).mapErr(Error.io) }
-    func serializeUnitStruct(self, name: &static string) -> Result<()> {
+    func serializeNone(self) raises Error { self.serializeUnit()? }
+    func serializeSome<T: ?Sized + Serialize>(self, value: &T) raises Error { value.serialize(self)? }
+    func serializeUnit(self) raises Error { self.formatter.writeNull(&mut self.writer).mapErr(Error.io)? }
+    func serializeUnitStruct(self, name: &static string) raises Error {
         let _ = name
-        self.serializeUnit()
+        self.serializeUnit()?
     }
-    func serializeUnitVariant(self, name: &static string, variantIndex: uint32, variant: &static string) -> Result<()> {
+    func serializeUnitVariant(self, name: &static string, variantIndex: uint32, variant: &static string) raises Error {
         let _ = (name, variantIndex)
-        self.serializeStr(variant)
+        self.serializeStr(variant)?
     }
-    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, name: &static string, value: &T) -> Result<()> {
+    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, name: &static string, value: &T) raises Error {
         let _ = name
-        value.serialize(self)
+        value.serialize(self)?
     }
-    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, name: &static string, variantIndex: uint32, variant: &static string, value: &T) -> Result<()> {
+    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, name: &static string, variantIndex: uint32, variant: &static string, value: &T) raises Error {
         let _ = (name, variantIndex)
         self.beginVariant(variant)?
         value.serialize(&mut *self)?
-        self.endVariant()
+        self.endVariant()?
     }
 
-    func serializeSeq(self, len: Option<uint>) -> Result<Compound<a, W, F>> {
+    func serializeSeq(self, len: Option<uint>) raises Error -> Compound<a, W, F> {
         self.formatter.beginArray(&mut self.writer).mapErr(Error.io)?
         if len == Some(0) {
             self.formatter.endArray(&mut self.writer).mapErr(Error.io)?
-            return Ok(Compound { ser: self, state: State.Empty })
+            return Compound { ser: self, state: State.Empty }
         }
-        Ok(Compound { ser: self, state: State.First })
+        Compound { ser: self, state: State.First }
     }
-    func serializeTuple(self, len: uint) -> Result<Compound<a, W, F>> { self.serializeSeq(Some(len)) }
-    func serializeTupleStruct(self, name: &static string, len: uint) -> Result<Compound<a, W, F>> {
+    func serializeTuple(self, len: uint) raises Error -> Compound<a, W, F> { self.serializeSeq(Some(len))? }
+    func serializeTupleStruct(self, name: &static string, len: uint) raises Error -> Compound<a, W, F> {
         let _ = name
-        self.serializeSeq(Some(len))
+        self.serializeSeq(Some(len))?
     }
-    func serializeTupleVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) -> Result<Compound<a, W, F>> {
+    func serializeTupleVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) raises Error -> Compound<a, W, F> {
         let _ = (name, variantIndex)
         self.beginVariant(variant)?
-        self.serializeSeq(Some(len))
+        self.serializeSeq(Some(len))?
     }
-    func serializeMap(self, len: Option<uint>) -> Result<Compound<a, W, F>> {
+    func serializeMap(self, len: Option<uint>) raises Error -> Compound<a, W, F> {
         self.formatter.beginObject(&mut self.writer).mapErr(Error.io)?
         if len == Some(0) {
             self.formatter.endObject(&mut self.writer).mapErr(Error.io)?
-            return Ok(Compound { ser: self, state: State.Empty })
+            return Compound { ser: self, state: State.Empty }
         }
-        Ok(Compound { ser: self, state: State.First })
+        Compound { ser: self, state: State.First }
     }
-    func serializeStruct(self, name: &static string, len: uint) -> Result<Compound<a, W, F>> {
+    func serializeStruct(self, name: &static string, len: uint) raises Error -> Compound<a, W, F> {
         @cfg(feature = "rawValue")
         if name == "$serde_json::private::RawValue" {
-            return Ok(Compound { ser: self, state: State.Raw })
+            return Compound { ser: self, state: State.Raw }
         }
         @cfg(feature = "arbitraryPrecision")
         if name == "$serde_json::private::Number" {
-            return Ok(Compound { ser: self, state: State.Raw })
+            return Compound { ser: self, state: State.Raw }
         }
         let _ = name
-        self.serializeMap(Some(len))
+        self.serializeMap(Some(len))?
     }
-    func serializeStructVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) -> Result<Compound<a, W, F>> {
+    func serializeStructVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) raises Error -> Compound<a, W, F> {
         let _ = (name, variantIndex)
         self.beginVariant(variant)?
-        self.serializeMap(Some(len))
+        self.serializeMap(Some(len))?
     }
 
     /// Writes the text a piece at a time, so it's never all in memory.
-    func collectStr<T: ?Sized + fmt.Display>(self, value: &T) -> Result<()> {
+    func collectStr<T: ?Sized + fmt.Display>(self, value: &T) raises Error {
         self.formatter.beginString(&mut self.writer).mapErr(Error.io)?
         var pieces = StringPieces { writer: &mut self.writer, formatter: &mut self.formatter, error: None }
         if write(&mut pieces, "{value}").isErr() {
-            return Err(Error.io(pieces.error.expect("a Display implementation returned an error unexpectedly")))
+            raise Error.io(pieces.error.expect("a Display implementation returned an error unexpectedly"))
         }
-        self.formatter.endString(&mut self.writer).mapErr(Error.io)
+        self.formatter.endString(&mut self.writer).mapErr(Error.io)?
     }
 }
 
@@ -217,13 +217,10 @@ struct StringPieces<a, W, F> {
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> fmt.Write for StringPieces<a, W, F> {
-    func writeStr(&mut self, s: &string) -> fmt.Result {
-        match writeEscapedContents(self.writer, self.formatter, s) {
-            Ok(()) => Ok(())
-            Err(e) => {
-                self.error = Some(e)
-                Err(fmt.Error)
-            }
+    func writeStr(&mut self, s: &string) raises fmt.Error {
+        try { writeEscapedContents(self.writer, self.formatter, s)? } except e {
+            self.error = Some(e)
+            raise fmt.Error
         }
     }
 }
@@ -253,111 +250,111 @@ implement<a, W: io.BlockingWriter, F: Formatter> Compound<a, W, F> {
         first
     }
 
-    func element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> {
+    func element<T: ?Sized + Serialize>(&mut self, value: &T) raises Error {
         let first = self.isFirst()
         self.ser.formatter.beginArrayValue(&mut self.ser.writer, first).mapErr(Error.io)?
         value.serialize(&mut *self.ser)?
-        self.ser.formatter.endArrayValue(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endArrayValue(&mut self.ser.writer).mapErr(Error.io)?
     }
 
-    func key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<()> {
+    func key<T: ?Sized + Serialize>(&mut self, key: &T) raises Error {
         let first = self.isFirst()
         self.ser.formatter.beginObjectKey(&mut self.ser.writer, first).mapErr(Error.io)?
         key.serialize(MapKeySerializer { ser: &mut *self.ser })?
-        self.ser.formatter.endObjectKey(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endObjectKey(&mut self.ser.writer).mapErr(Error.io)?
     }
 
-    func value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> {
+    func value<T: ?Sized + Serialize>(&mut self, value: &T) raises Error {
         self.ser.formatter.beginObjectValue(&mut self.ser.writer).mapErr(Error.io)?
         value.serialize(&mut *self.ser)?
-        self.ser.formatter.endObjectValue(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endObjectValue(&mut self.ser.writer).mapErr(Error.io)?
     }
 
-    func field<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> {
+    func field<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) raises Error {
         self.key(key)?
-        self.value(value)
+        self.value(value)?
     }
 
-    func endArray(&mut self) -> Result<()> {
+    func endArray(&mut self) raises Error {
         if self.state == State.Empty {
-            return Ok(())
+            return
         }
-        self.ser.formatter.endArray(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endArray(&mut self.ser.writer).mapErr(Error.io)?
     }
 
-    func endObject(&mut self) -> Result<()> {
+    func endObject(&mut self) raises Error {
         if self.state == State.Empty || self.state == State.Raw {
-            return Ok(())
+            return
         }
-        self.ser.formatter.endObject(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endObject(&mut self.ser.writer).mapErr(Error.io)?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeSeq for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeElement<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> { self.element(value) }
-    func end(self) -> Result<()> {
+    func serializeElement<T: ?Sized + Serialize>(&mut self, value: &T) raises Error { self.element(value)? }
+    func end(self) raises Error {
         var this = self
-        this.endArray()
+        this.endArray()?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeTuple for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeElement<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> { self.element(value) }
-    func end(self) -> Result<()> {
+    func serializeElement<T: ?Sized + Serialize>(&mut self, value: &T) raises Error { self.element(value)? }
+    func end(self) raises Error {
         var this = self
-        this.endArray()
+        this.endArray()?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeTupleStruct for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeField<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> { self.element(value) }
-    func end(self) -> Result<()> {
+    func serializeField<T: ?Sized + Serialize>(&mut self, value: &T) raises Error { self.element(value)? }
+    func end(self) raises Error {
         var this = self
-        this.endArray()
+        this.endArray()?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeTupleVariant for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeField<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> { self.element(value) }
-    func end(self) -> Result<()> {
+    func serializeField<T: ?Sized + Serialize>(&mut self, value: &T) raises Error { self.element(value)? }
+    func end(self) raises Error {
         var this = self
         this.endArray()?
-        this.ser.endVariant()
+        this.ser.endVariant()?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeMap for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeKey<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<()> { self.key(key) }
-    func serializeValue<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<()> { self.value(value) }
-    func end(self) -> Result<()> {
+    func serializeKey<T: ?Sized + Serialize>(&mut self, key: &T) raises Error { self.key(key)? }
+    func serializeValue<T: ?Sized + Serialize>(&mut self, value: &T) raises Error { self.value(value)? }
+    func end(self) raises Error {
         var this = self
-        this.endObject()
+        this.endObject()?
     }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeStruct for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> {
+    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) raises Error {
         if self.state == State.Raw {
             let _ = key
-            return value.serialize(RawJsonSerializer { writer: &mut self.ser.writer })
+            return value.serialize(RawJsonSerializer { writer: &mut self.ser.writer })?
         }
-        self.field(key, value)
+        self.field(key, value)?
     }
-    func end(self) -> Result<()> {
+    func end(self) raises Error {
         var this = self
-        this.endObject()
+        this.endObject()?
     }
 }
 
@@ -378,47 +375,47 @@ implement<a, W: io.BlockingWriter> SerialSerializer for RawJsonSerializer<a, W> 
     type SerializeStruct = Impossible<(), Error>
     type SerializeStructVariant = Impossible<(), Error>
 
-    func serializeStr(self, v: &string) -> Result<()> {
-        self.writer.writeAllBlocking(v.asBytes()).mapErr(Error.io)
+    func serializeStr(self, v: &string) raises Error {
+        self.writer.writeAllBlocking(v.asBytes()).mapErr(Error.io)?
     }
 
-    func serializeBool(self, _: bool) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeI8(self, _: int8) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeI16(self, _: int16) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeI32(self, _: int32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeI64(self, _: int64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeU8(self, _: uint8) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeU16(self, _: uint16) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeU32(self, _: uint32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeU64(self, _: uint64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeF32(self, _: float32) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeF64(self, _: float64) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeChar(self, _: char) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeBytes(self, _: &[uint8]) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeNone(self) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeSome<T: ?Sized + Serialize>(self, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeUnit(self) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeUnitStruct(self, _: &static string) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeUnitVariant(self, _: &static string, _: uint32, _: &static string) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, _: &static string, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, _: &static string, _: uint32, _: &static string, _: &T) -> Result<()> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeSeq(self, _: Option<uint>) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeTuple(self, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeTupleStruct(self, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeTupleVariant(self, _: &static string, _: uint32, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeMap(self, _: Option<uint>) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeStruct(self, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
-    func serializeStructVariant(self, _: &static string, _: uint32, _: &static string, _: uint) -> Result<Impossible<(), Error>> { Err(Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0)) }
+    func serializeBool(self, _: bool) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeI8(self, _: int8) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeI16(self, _: int16) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeI32(self, _: int32) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeI64(self, _: int64) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeU8(self, _: uint8) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeU16(self, _: uint16) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeU32(self, _: uint32) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeU64(self, _: uint64) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeF32(self, _: float32) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeF64(self, _: float64) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeChar(self, _: char) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeBytes(self, _: &[uint8]) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeNone(self) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeSome<T: ?Sized + Serialize>(self, _: &T) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeUnit(self) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeUnitStruct(self, _: &static string) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeUnitVariant(self, _: &static string, _: uint32, _: &static string) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, _: &static string, _: &T) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, _: &static string, _: uint32, _: &static string, _: &T) raises Error { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeSeq(self, _: Option<uint>) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeTuple(self, _: uint) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeTupleStruct(self, _: &static string, _: uint) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeTupleVariant(self, _: &static string, _: uint32, _: &static string, _: uint) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeMap(self, _: Option<uint>) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeStruct(self, _: &static string, _: uint) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
+    func serializeStructVariant(self, _: &static string, _: uint32, _: &static string, _: uint) raises Error -> Impossible<(), Error> { raise Error.syntax(ErrorCode.ExpectedSomeValue, 0, 0) }
 }
 
 implement<a, W: io.BlockingWriter, F: Formatter> SerializeStructVariant for Compound<a, W, F> {
     type Ok = ()
     type Error = Error
-    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) -> Result<()> { self.field(key, value) }
-    func end(self) -> Result<()> {
+    func serializeField<T: ?Sized + Serialize>(&mut self, key: &static string, value: &T) raises Error { self.field(key, value)? }
+    func end(self) raises Error {
         var this = self
         this.endObject()?
-        this.ser.endVariant()
+        this.ser.endVariant()?
     }
 }
 
@@ -442,129 +439,129 @@ implement<a, W: io.BlockingWriter, F: Formatter> SerialSerializer for MapKeySeri
     type SerializeStruct = Impossible<(), Error>
     type SerializeStructVariant = Impossible<(), Error>
 
-    func serializeBool(self, v: bool) -> Result<()> {
+    func serializeBool(self, v: bool) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeBool(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeI8(self, v: int8) -> Result<()> {
+    func serializeI8(self, v: int8) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeI8(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeI16(self, v: int16) -> Result<()> {
+    func serializeI16(self, v: int16) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeI16(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeI32(self, v: int32) -> Result<()> {
+    func serializeI32(self, v: int32) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeI32(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeI64(self, v: int64) -> Result<()> {
+    func serializeI64(self, v: int64) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeI64(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeU8(self, v: uint8) -> Result<()> {
+    func serializeU8(self, v: uint8) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeU8(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeU16(self, v: uint16) -> Result<()> {
+    func serializeU16(self, v: uint16) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeU16(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeU32(self, v: uint32) -> Result<()> {
+    func serializeU32(self, v: uint32) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeU32(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeU64(self, v: uint64) -> Result<()> {
+    func serializeU64(self, v: uint64) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeU64(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeI128(self, v: int128) -> Result<()> {
+    func serializeI128(self, v: int128) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeI128(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeU128(self, v: uint128) -> Result<()> {
+    func serializeU128(self, v: uint128) raises Error {
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeU128(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeF32(self, v: float32) -> Result<()> {
+    func serializeF32(self, v: float32) raises Error {
         if !v.isFinite() {
-            return Err(floatKeyMustBeFinite())
+            raise floatKeyMustBeFinite()
         }
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeF32(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeF64(self, v: float64) -> Result<()> {
+    func serializeF64(self, v: float64) raises Error {
         if !v.isFinite() {
-            return Err(floatKeyMustBeFinite())
+            raise floatKeyMustBeFinite()
         }
         self.ser.formatter.beginString(&mut self.ser.writer).mapErr(Error.io)?
         self.ser.formatter.writeF64(&mut self.ser.writer, v).mapErr(Error.io)?
-        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)
+        self.ser.formatter.endString(&mut self.ser.writer).mapErr(Error.io)?
     }
-    func serializeChar(self, v: char) -> Result<()> { self.ser.serializeChar(v) }
-    func serializeStr(self, v: &string) -> Result<()> { self.ser.serializeStr(v) }
-    func serializeUnitVariant(self, name: &static string, variantIndex: uint32, variant: &static string) -> Result<()> {
+    func serializeChar(self, v: char) raises Error { self.ser.serializeChar(v)? }
+    func serializeStr(self, v: &string) raises Error { self.ser.serializeStr(v)? }
+    func serializeUnitVariant(self, name: &static string, variantIndex: uint32, variant: &static string) raises Error {
         let _ = (name, variantIndex)
-        self.ser.serializeStr(variant)
+        self.ser.serializeStr(variant)?
     }
-    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, name: &static string, value: &T) -> Result<()> {
+    func serializeNewtypeStruct<T: ?Sized + Serialize>(self, name: &static string, value: &T) raises Error {
         let _ = name
-        value.serialize(self)
+        value.serialize(self)?
     }
-    func collectStr<T: ?Sized + fmt.Display>(self, value: &T) -> Result<()> { self.ser.collectStr(value) }
-    func serializeBytes(self, v: &[uint8]) -> Result<()> {
+    func collectStr<T: ?Sized + fmt.Display>(self, value: &T) raises Error { self.ser.collectStr(value)? }
+    func serializeBytes(self, v: &[uint8]) raises Error {
         let _ = v
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeNone(self) -> Result<()> { Err(keyMustBeAString()) }
-    func serializeSome<T: ?Sized + Serialize>(self, value: &T) -> Result<()> { value.serialize(self) }
-    func serializeUnit(self) -> Result<()> { Err(keyMustBeAString()) }
-    func serializeUnitStruct(self, name: &static string) -> Result<()> {
+    func serializeNone(self) raises Error { raise keyMustBeAString() }
+    func serializeSome<T: ?Sized + Serialize>(self, value: &T) raises Error { value.serialize(self)? }
+    func serializeUnit(self) raises Error { raise keyMustBeAString() }
+    func serializeUnitStruct(self, name: &static string) raises Error {
         let _ = name
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, name: &static string, variantIndex: uint32, variant: &static string, value: &T) -> Result<()> {
+    func serializeNewtypeVariant<T: ?Sized + Serialize>(self, name: &static string, variantIndex: uint32, variant: &static string, value: &T) raises Error {
         let _ = (name, variantIndex, variant, value)
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeSeq(self, len: Option<uint>) -> Result<Self.SerializeSeq> {
+    func serializeSeq(self, len: Option<uint>) raises Error -> Self.SerializeSeq {
         let _ = len
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeTuple(self, len: uint) -> Result<Self.SerializeTuple> {
+    func serializeTuple(self, len: uint) raises Error -> Self.SerializeTuple {
         let _ = len
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeTupleStruct(self, name: &static string, len: uint) -> Result<Self.SerializeTupleStruct> {
+    func serializeTupleStruct(self, name: &static string, len: uint) raises Error -> Self.SerializeTupleStruct {
         let _ = (name, len)
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeTupleVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) -> Result<Self.SerializeTupleVariant> {
+    func serializeTupleVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) raises Error -> Self.SerializeTupleVariant {
         let _ = (name, variantIndex, variant, len)
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeMap(self, len: Option<uint>) -> Result<Self.SerializeMap> {
+    func serializeMap(self, len: Option<uint>) raises Error -> Self.SerializeMap {
         let _ = len
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeStruct(self, name: &static string, len: uint) -> Result<Self.SerializeStruct> {
+    func serializeStruct(self, name: &static string, len: uint) raises Error -> Self.SerializeStruct {
         let _ = (name, len)
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
-    func serializeStructVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) -> Result<Self.SerializeStructVariant> {
+    func serializeStructVariant(self, name: &static string, variantIndex: uint32, variant: &static string, len: uint) raises Error -> Self.SerializeStructVariant {
         let _ = (name, variantIndex, variant, len)
-        Err(keyMustBeAString())
+        raise keyMustBeAString()
     }
 }

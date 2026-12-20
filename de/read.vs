@@ -1,18 +1,17 @@
 package de
 
-import { Result as CoreResult } from "result"
 import "io"
 import { fromUtf8, fromUtf8Unchecked, Str } from "str"
-import { Error, ErrorCode, Result } from "json/error"
+import { Error, ErrorCode } from "json/error"
 
 /// Where JSON comes from: a string (`StrRead`), bytes (`SliceRead`) or a
 /// reader (`IoRead`). Only this package can implement it.
 public trait Read<de>: Sealed {
     /// Takes the next byte.
-    func next(&mut self) -> Result<Option<uint8>>
+    func next(&mut self) raises Error -> Option<uint8>
 
     /// Looks at the next byte.
-    func peek(&mut self) -> Result<Option<uint8>>
+    func peek(&mut self) raises Error -> Option<uint8>
 
     /// Takes the byte that `peek` showed.
     func discard(&mut self)
@@ -30,17 +29,17 @@ public trait Read<de>: Sealed {
     /// Reads the rest of a string whose opening quote was taken, undoing its
     /// escapes. It's borrowed from the input when there are none, and built
     /// in `scratch`, which must be empty, when there are.
-    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, Str>>
+    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, Str>
 
     /// As `parseStr`, for bytes: they can be invalid UTF-8, and a lone
     /// surrogate escape is accepted.
-    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, [uint8]>>
+    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, [uint8]>
 
     /// Skips the rest of a string.
-    func ignoreStr(&mut self) -> Result<()>
+    func ignoreStr(&mut self) raises Error
 
     /// Reads the four digits of a `\u` escape.
-    func decodeHexEscape(&mut self) -> Result<uint16>
+    func decodeHexEscape(&mut self) raises Error -> uint16
 
     /// Called after an error, so that a stream stops there. Sets `failed`
     /// if this reader can't make sure of it alone.
@@ -50,7 +49,7 @@ public trait Read<de>: Sealed {
     func beginRawBuffering(&mut self)
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
-    func endRawBuffering(&mut self) -> Result<RawText<de>>
+    func endRawBuffering(&mut self) raises Error -> RawText<de>
 }
 
 @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
@@ -112,14 +111,14 @@ implement<R: io.BlockingReader> IoRead<R> {
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
     public func new(reader: R) -> IoRead<R> { IoRead { reader, line: 1, column: 0, startOfLine: 0, peeked: None, rawBuf: None } }
 
-    func pull(&mut self) -> Result<Option<uint8>> {
+    func pull(&mut self) raises Error -> Option<uint8> {
         var byte: [uint8; 1] = [0]
         loop {
             match self.reader.readBlocking(&mut byte) {
-                Ok(0) => return Ok(None)
+                Ok(0) => return None
                 Ok(_) => break
                 Err(e) if e.kind() == io.ErrorKind.Interrupted => {}
-                Err(e) => return Err(Error.io(e))
+                Err(e) => raise Error.io(e)
             }
         }
         if byte[0] == b'\n' {
@@ -129,10 +128,10 @@ implement<R: io.BlockingReader> IoRead<R> {
         } else {
             self.column += 1
         }
-        Ok(Some(byte[0]))
+        Some(byte[0])
     }
 
-    func parseInto(&mut self, scratch: &mut Vec<uint8>, validate: bool) -> Result<()> {
+    func parseInto(&mut self, scratch: &mut Vec<uint8>, validate: bool) raises Error {
         loop {
             let ch = nextOrEof(self)?
             if !isEscape(ch, true) {
@@ -140,11 +139,11 @@ implement<R: io.BlockingReader> IoRead<R> {
                 continue
             }
             match ch {
-                b'"' => return Ok(())
+                b'"' => return
                 b'\\' => parseEscape(self, validate, scratch)?
                 _ => {
                     if validate {
-                        return Err(errorAt(self, ErrorCode.ControlCharacterWhileParsingString))
+                        raise errorAt(self, ErrorCode.ControlCharacterWhileParsingString)
                     }
                     scratch.push(ch)
                 }
@@ -157,7 +156,7 @@ implement<R> Sealed for IoRead<R> {}
 
 implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
     @inline
-    func next(&mut self) -> Result<Option<uint8>> {
+    func next(&mut self) raises Error -> Option<uint8> {
         let got = match self.peeked.take() {
             Some(ch) => Some(ch)
             None => self.pull()?
@@ -166,15 +165,15 @@ implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
         if let (Some(ch), Some(buf)) = (got, &mut self.rawBuf) {
             buf.push(ch)
         }
-        Ok(got)
+        got
     }
 
     @inline
-    func peek(&mut self) -> Result<Option<uint8>> {
+    func peek(&mut self) raises Error -> Option<uint8> {
         if self.peeked.isNone() {
             self.peeked = self.pull()?
         }
-        Ok(self.peeked)
+        self.peeked
     }
 
     @inline
@@ -196,37 +195,37 @@ implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
         if self.peeked.isSome() { pulled - 1 } else { pulled }
     }
 
-    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, Str>> {
+    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, Str> {
         self.parseInto(scratch, true)?
         let bytes: &s [uint8] = scratch
-        Ok(Reference.Copied(asStr(&self.position(), bytes)?))
+        Reference.Copied(asStr(&self.position(), bytes)?)
     }
 
-    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, [uint8]>> {
+    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, [uint8]> {
         self.parseInto(scratch, false)?
         let bytes: &s [uint8] = scratch
-        Ok(Reference.Copied(bytes))
+        Reference.Copied(bytes)
     }
 
-    func ignoreStr(&mut self) -> Result<()> {
+    func ignoreStr(&mut self) raises Error {
         loop {
             let ch = nextOrEof(self)?
             if !isEscape(ch, true) {
                 continue
             }
             match ch {
-                b'"' => return Ok(())
+                b'"' => return
                 b'\\' => ignoreEscape(self)?
-                _ => return Err(errorAt(self, ErrorCode.ControlCharacterWhileParsingString))
+                _ => raise errorAt(self, ErrorCode.ControlCharacterWhileParsingString)
             }
         }
     }
 
-    func decodeHexEscape(&mut self) -> Result<uint16> {
+    func decodeHexEscape(&mut self) raises Error -> uint16 {
         let digits = [nextOrEof(self)?, nextOrEof(self)?, nextOrEof(self)?, nextOrEof(self)?]
         match decodeFourHexDigits(&digits) {
-            Some(n) => Ok(n)
-            None => Err(errorAt(self, ErrorCode.InvalidEscape))
+            Some(n) => n
+            None => raise errorAt(self, ErrorCode.InvalidEscape)
         }
     }
 
@@ -236,11 +235,12 @@ implement<de, R: io.BlockingReader> Read<de> for IoRead<R> {
     func beginRawBuffering(&mut self) { self.rawBuf = Some(Vec.new()) }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
-    func endRawBuffering(&mut self) -> Result<RawText<de>> {
+    func endRawBuffering(&mut self) raises Error -> RawText<de> {
         let buf = self.rawBuf.take().unwrapOr(Vec.new())
-        match String.fromUtf8(buf) {
-            Ok(s) => Ok(RawText.Owned(s))
-            Err(_) => Err(Error.syntax(ErrorCode.InvalidUnicodeCodePoint, self.line, self.column))
+        try {
+            RawText.Owned(String.fromUtf8(buf)?)
+        } except {
+            raise Error.syntax(ErrorCode.InvalidUnicodeCodePoint, self.line, self.column)
         }
     }
 }
@@ -294,14 +294,14 @@ implement<a> SliceRead<a> {
         self.index = i
     }
 
-    func parseStrBytes<s>(&mut self, scratch: &s mut Vec<uint8>, validate: bool) -> Result<Reference<a, s, [uint8]>> {
+    func parseStrBytes<s>(&mut self, scratch: &s mut Vec<uint8>, validate: bool) raises Error -> Reference<a, s, [uint8]> {
         let slice = self.slice
         // The first byte not in `scratch` yet.
         var start = self.index
         loop {
             self.skipToEscape(validate)
             if self.index == slice.len() {
-                return Err(errorAt(self, ErrorCode.EofWhileParsingString))
+                raise errorAt(self, ErrorCode.EofWhileParsingString)
             }
             let run = &slice[start..self.index]
             let ch = slice[self.index]
@@ -309,18 +309,18 @@ implement<a> SliceRead<a> {
             match ch {
                 b'"' => {
                     if scratch.isEmpty() {
-                        return Ok(Reference.Borrowed(run))
+                        return Reference.Borrowed(run)
                     }
                     scratch.extendFromSlice(run)
                     let bytes: &s [uint8] = scratch
-                    return Ok(Reference.Copied(bytes))
+                    return Reference.Copied(bytes)
                 }
                 b'\\' => {
                     scratch.extendFromSlice(run)
                     parseEscape(self, validate, scratch)?
                     start = self.index
                 }
-                _ => return Err(errorAt(self, ErrorCode.ControlCharacterWhileParsingString))
+                _ => raise errorAt(self, ErrorCode.ControlCharacterWhileParsingString)
             }
         }
     }
@@ -330,19 +330,19 @@ implement<a> Sealed for SliceRead<a> {}
 
 implement<a> Read<a> for SliceRead<a> {
     @inline
-    func next(&mut self) -> Result<Option<uint8>> {
+    func next(&mut self) raises Error -> Option<uint8> {
         if self.index < self.slice.len() {
             let ch = self.slice[self.index]
             self.index += 1
-            Ok(Some(ch))
+            Some(ch)
         } else {
-            Ok(None)
+            None
         }
     }
 
     @inline
-    func peek(&mut self) -> Result<Option<uint8>> {
-        if self.index < self.slice.len() { Ok(Some(self.slice[self.index])) } else { Ok(None) }
+    func peek(&mut self) raises Error -> Option<uint8> {
+        if self.index < self.slice.len() { Some(self.slice[self.index]) } else { None }
     }
 
     @inline
@@ -356,47 +356,47 @@ implement<a> Read<a> for SliceRead<a> {
 
     func byteOffset(&self) -> uint { self.index }
 
-    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<a, s, Str>> {
+    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<a, s, Str> {
         match self.parseStrBytes(scratch, true)? {
-            Reference.Borrowed(b) => Ok(Reference.Borrowed(asStr(&self.position(), b)?))
-            Reference.Copied(b) => Ok(Reference.Copied(asStr(&self.position(), b)?))
+            Reference.Borrowed(b) => Reference.Borrowed(asStr(&self.position(), b)?)
+            Reference.Copied(b) => Reference.Copied(asStr(&self.position(), b)?)
         }
     }
 
-    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<a, s, [uint8]>> {
-        self.parseStrBytes(scratch, false)
+    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<a, s, [uint8]> {
+        self.parseStrBytes(scratch, false)?
     }
 
-    func ignoreStr(&mut self) -> Result<()> {
+    func ignoreStr(&mut self) raises Error {
         loop {
             self.skipToEscape(true)
             if self.index == self.slice.len() {
-                return Err(errorAt(self, ErrorCode.EofWhileParsingString))
+                raise errorAt(self, ErrorCode.EofWhileParsingString)
             }
             match self.slice[self.index] {
                 b'"' => {
                     self.index += 1
-                    return Ok(())
+                    return
                 }
                 b'\\' => {
                     self.index += 1
                     ignoreEscape(self)?
                 }
-                _ => return Err(errorAt(self, ErrorCode.ControlCharacterWhileParsingString))
+                _ => raise errorAt(self, ErrorCode.ControlCharacterWhileParsingString)
             }
         }
     }
 
-    func decodeHexEscape(&mut self) -> Result<uint16> {
+    func decodeHexEscape(&mut self) raises Error -> uint16 {
         if self.index + 4 > self.slice.len() {
             self.index = self.slice.len()
-            return Err(errorAt(self, ErrorCode.EofWhileParsingString))
+            raise errorAt(self, ErrorCode.EofWhileParsingString)
         }
         let digits = &self.slice[self.index..self.index + 4]
         self.index += 4
         match decodeFourHexDigits(digits) {
-            Some(n) => Ok(n)
-            None => Err(errorAt(self, ErrorCode.InvalidEscape))
+            Some(n) => n
+            None => raise errorAt(self, ErrorCode.InvalidEscape)
         }
     }
 
@@ -410,9 +410,9 @@ implement<a> Read<a> for SliceRead<a> {
     func beginRawBuffering(&mut self) { self.rawStart = self.index }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
-    func endRawBuffering(&mut self) -> Result<RawText<a>> {
+    func endRawBuffering(&mut self) raises Error -> RawText<a> {
         let raw = &self.slice[self.rawStart..self.index]
-        Ok(RawText.Borrowed(asStr(&self.position(), raw)?))
+        RawText.Borrowed(asStr(&self.position(), raw)?)
     }
 }
 
@@ -420,62 +420,62 @@ implement<a> Sealed for StrRead<a> {}
 
 implement<a> Read<a> for StrRead<a> {
     @inline
-    func next(&mut self) -> Result<Option<uint8>> { self.delegate.next() }
+    func next(&mut self) raises Error -> Option<uint8> { self.delegate.next()? }
     @inline
-    func peek(&mut self) -> Result<Option<uint8>> { self.delegate.peek() }
+    func peek(&mut self) raises Error -> Option<uint8> { self.delegate.peek()? }
     @inline
     func discard(&mut self) { self.delegate.discard() }
     func position(&self) -> Position { self.delegate.position() }
     func peekPosition(&self) -> Position { self.delegate.peekPosition() }
     func byteOffset(&self) -> uint { self.delegate.byteOffset() }
 
-    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<a, s, Str>> {
+    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<a, s, Str> {
         // Safety: the input is a string, cut only at ASCII characters, and
         // the escapes were checked while they were undone.
         match self.delegate.parseStrBytes(scratch, true)? {
-            Reference.Borrowed(b) => Ok(Reference.Borrowed(unsafe { fromUtf8Unchecked(b) }))
-            Reference.Copied(b) => Ok(Reference.Copied(unsafe { fromUtf8Unchecked(b) }))
+            Reference.Borrowed(b) => Reference.Borrowed(unsafe { fromUtf8Unchecked(b) })
+            Reference.Copied(b) => Reference.Copied(unsafe { fromUtf8Unchecked(b) })
         }
     }
 
-    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<a, s, [uint8]>> {
-        self.delegate.parseStrRaw(scratch)
+    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<a, s, [uint8]> {
+        self.delegate.parseStrRaw(scratch)?
     }
 
-    func ignoreStr(&mut self) -> Result<()> { self.delegate.ignoreStr() }
-    func decodeHexEscape(&mut self) -> Result<uint16> { self.delegate.decodeHexEscape() }
+    func ignoreStr(&mut self) raises Error { self.delegate.ignoreStr()? }
+    func decodeHexEscape(&mut self) raises Error -> uint16 { self.delegate.decodeHexEscape()? }
     func setFailed(&mut self, failed: &mut bool) { self.delegate.setFailed(failed) }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
     func beginRawBuffering(&mut self) { self.delegate.beginRawBuffering() }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
-    func endRawBuffering(&mut self) -> Result<RawText<a>> {
+    func endRawBuffering(&mut self) raises Error -> RawText<a> {
         let raw = &self.delegate.slice[self.delegate.rawStart..self.delegate.index]
-        Ok(RawText.Borrowed(unsafe { fromUtf8Unchecked(raw) }))
+        RawText.Borrowed(unsafe { fromUtf8Unchecked(raw) })
     }
 }
 
 implement<a, R: Sealed> Sealed for &a mut R {}
 
 implement<a, de, R: Read<de>> Read<de> for &a mut R {
-    func next(&mut self) -> Result<Option<uint8>> { (**self).next() }
-    func peek(&mut self) -> Result<Option<uint8>> { (**self).peek() }
+    func next(&mut self) raises Error -> Option<uint8> { (**self).next()? }
+    func peek(&mut self) raises Error -> Option<uint8> { (**self).peek()? }
     func discard(&mut self) { (**self).discard() }
     func position(&self) -> Position { (**self).position() }
     func peekPosition(&self) -> Position { (**self).peekPosition() }
     func byteOffset(&self) -> uint { (**self).byteOffset() }
-    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, Str>> { (**self).parseStr(scratch) }
-    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) -> Result<Reference<de, s, [uint8]>> { (**self).parseStrRaw(scratch) }
-    func ignoreStr(&mut self) -> Result<()> { (**self).ignoreStr() }
-    func decodeHexEscape(&mut self) -> Result<uint16> { (**self).decodeHexEscape() }
+    func parseStr<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, Str> { (**self).parseStr(scratch)? }
+    func parseStrRaw<s>(&mut self, scratch: &s mut Vec<uint8>) raises Error -> Reference<de, s, [uint8]> { (**self).parseStrRaw(scratch)? }
+    func ignoreStr(&mut self) raises Error { (**self).ignoreStr()? }
+    func decodeHexEscape(&mut self) raises Error -> uint16 { (**self).decodeHexEscape()? }
     func setFailed(&mut self, failed: &mut bool) { (**self).setFailed(failed) }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
     func beginRawBuffering(&mut self) { (**self).beginRawBuffering() }
 
     @cfg(any(feature = "rawValue", feature = "arbitraryPrecision"))
-    func endRawBuffering(&mut self) -> Result<RawText<de>> { (**self).endRawBuffering() }
+    func endRawBuffering(&mut self) raises Error -> RawText<de> { (**self).endRawBuffering()? }
 }
 
 /// Whether `ch` ends a run of plain characters in a string.
@@ -487,35 +487,32 @@ func errorAt<de, R: Read<de>>(read: &R, code: ErrorCode) -> Error {
     Error.syntax(code, position.line, position.column)
 }
 
-func nextOrEof<de, R: Read<de>>(read: &mut R) -> Result<uint8> {
+func nextOrEof<de, R: Read<de>>(read: &mut R) raises Error -> uint8 {
     match read.next()? {
-        Some(b) => Ok(b)
-        None => Err(errorAt(read, ErrorCode.EofWhileParsingString))
+        Some(b) => b
+        None => raise errorAt(read, ErrorCode.EofWhileParsingString)
     }
 }
 
-func peekOrEof<de, R: Read<de>>(read: &mut R) -> Result<uint8> {
+func peekOrEof<de, R: Read<de>>(read: &mut R) raises Error -> uint8 {
     match read.peek()? {
-        Some(b) => Ok(b)
-        None => Err(errorAt(read, ErrorCode.EofWhileParsingString))
+        Some(b) => b
+        None => raise errorAt(read, ErrorCode.EofWhileParsingString)
     }
 }
 
 /// Checks that a string just read, whose closing quote is at `position`, is
 /// UTF-8. The error points at the first bad byte, or near it when the string
 /// had escapes.
-func asStr<s>(position: &Position, bytes: &s [uint8]) -> Result<&s string> {
-    match fromUtf8(bytes) {
-        Ok(s) => Ok(s)
-        Err(e) => {
-            let column = position.column.saturatingSub(bytes.len() - e.validUpTo())
-            Err(Error.syntax(ErrorCode.InvalidUnicodeCodePoint, position.line, column))
-        }
+func asStr<s>(position: &Position, bytes: &s [uint8]) raises Error -> &s string {
+    try { fromUtf8(bytes)? } except e {
+        let column = position.column.saturatingSub(bytes.len() - e.validUpTo())
+        raise Error.syntax(ErrorCode.InvalidUnicodeCodePoint, position.line, column)
     }
 }
 
 /// Undoes an escape whose backslash was taken.
-func parseEscape<de, R: Read<de>>(read: &mut R, validate: bool, scratch: &mut Vec<uint8>) -> Result<()> {
+func parseEscape<de, R: Read<de>>(read: &mut R, validate: bool, scratch: &mut Vec<uint8>) raises Error {
     match nextOrEof(read)? {
         b'"' => scratch.push(b'"')
         b'\\' => scratch.push(b'\\')
@@ -525,54 +522,53 @@ func parseEscape<de, R: Read<de>>(read: &mut R, validate: bool, scratch: &mut Ve
         b'n' => scratch.push(b'\n')
         b'r' => scratch.push(b'\r')
         b't' => scratch.push(b'\t')
-        b'u' => return parseUnicodeEscape(read, validate, scratch)
-        _ => return Err(errorAt(read, ErrorCode.InvalidEscape))
+        b'u' => return parseUnicodeEscape(read, validate, scratch)?
+        _ => raise errorAt(read, ErrorCode.InvalidEscape)
     }
-    Ok(())
 }
 
 /// Undoes a `\u` escape.
 ///
 /// Characters past U+FFFF are two escapes, a surrogate pair. A string needs
 /// both halves; `validate` is false for bytes, which take either alone.
-func parseUnicodeEscape<de, R: Read<de>>(read: &mut R, validate: bool, scratch: &mut Vec<uint8>) -> Result<()> {
+func parseUnicodeEscape<de, R: Read<de>>(read: &mut R, validate: bool, scratch: &mut Vec<uint8>) raises Error {
     var high = read.decodeHexEscape()?
     if validate && high >= 0xDC00 && high <= 0xDFFF {
-        return Err(errorAt(read, ErrorCode.LoneLeadingSurrogateInHexEscape))
+        raise errorAt(read, ErrorCode.LoneLeadingSurrogateInHexEscape)
     }
     loop {
         if high < 0xD800 || high > 0xDBFF {
             pushCodePoint(high as uint32, scratch)
-            return Ok(())
+            return
         }
         if peekOrEof(read)? != b'\\' {
             if validate {
                 read.discard()
-                return Err(errorAt(read, ErrorCode.UnexpectedEndOfHexEscape))
+                raise errorAt(read, ErrorCode.UnexpectedEndOfHexEscape)
             }
             pushCodePoint(high as uint32, scratch)
-            return Ok(())
+            return
         }
         read.discard()
         if peekOrEof(read)? != b'u' {
             if validate {
                 read.discard()
-                return Err(errorAt(read, ErrorCode.UnexpectedEndOfHexEscape))
+                raise errorAt(read, ErrorCode.UnexpectedEndOfHexEscape)
             }
             pushCodePoint(high as uint32, scratch)
             // The backslash just taken starts another escape. It isn't `\u`,
             // so this goes one level deep at most.
-            return parseEscape(read, validate, scratch)
+            return parseEscape(read, validate, scratch)?
         }
         read.discard()
         let low = read.decodeHexEscape()?
         if low >= 0xDC00 && low <= 0xDFFF {
             let n = (((high - 0xD800) as uint32) << 10 | (low - 0xDC00) as uint32) + 0x10000
             pushCodePoint(n, scratch)
-            return Ok(())
+            return
         }
         if validate {
-            return Err(errorAt(read, ErrorCode.LoneLeadingSurrogateInHexEscape))
+            raise errorAt(read, ErrorCode.LoneLeadingSurrogateInHexEscape)
         }
         pushCodePoint(high as uint32, scratch)
         // `low` may start a pair of its own.
@@ -603,14 +599,13 @@ func pushCodePoint(n: uint32, scratch: &mut Vec<uint8>) {
 /// Skips an escape whose backslash was taken. Whether its surrogates pair up
 /// isn't checked: that depends on whether it's text or bytes, and nobody
 /// will know.
-func ignoreEscape<de, R: Read<de>>(read: &mut R) -> Result<()> {
+func ignoreEscape<de, R: Read<de>>(read: &mut R) raises Error {
     match nextOrEof(read)? {
-        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => Ok(())
+        b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {}
         b'u' => {
             read.decodeHexEscape()?
-            Ok(())
         }
-        _ => Err(errorAt(read, ErrorCode.InvalidEscape))
+        _ => raise errorAt(read, ErrorCode.InvalidEscape)
     }
 }
 

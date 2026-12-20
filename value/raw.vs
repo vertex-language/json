@@ -7,7 +7,6 @@ import "fmt"
 @cfg(feature = "rawValue")
 import { transmute } from "mem"
 @cfg(feature = "rawValue")
-import { Result as CoreResult } from "result"
 @cfg(feature = "rawValue")
 import { Str } from "str"
 @cfg(feature = "rawValue")
@@ -19,7 +18,7 @@ import { SerializeStruct } from "serial/ser"
 @cfg(feature = "rawValue")
 import { Deserializer, RAW_VALUE_TOKEN } from "json/de"
 @cfg(feature = "rawValue")
-import { Error, Result } from "json/error"
+import { Error } from "json/error"
 @cfg(feature = "rawValue")
 import { Serializer as JsonSerializer } from "json/ser"
 
@@ -32,10 +31,10 @@ public struct RawValue {
 @cfg(feature = "rawValue")
 implement RawValue {
     /// Parses and validates `json` as a single JSON value, returning a boxed `RawValue`.
-    public func fromString(json: String) -> Result<Box<RawValue>> {
+    public func fromString(json: String) raises Error -> Box<RawValue> {
         var de = Deserializer.fromStr(json.asStr())
         de.validateSingleValue()?
-        Ok(RawValue.fromBoxedStrUnchecked(json.intoBoxedStr()))
+        RawValue.fromBoxedStrUnchecked(json.intoBoxedStr())
     }
 
     /// Returns the raw JSON text.
@@ -70,20 +69,20 @@ implement Eq for RawValue {}
 
 @cfg(feature = "rawValue")
 implement fmt.Display for RawValue {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { f.writeStr(self.get()) }
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error { f.writeStr(self.get())? }
 }
 
 @cfg(feature = "rawValue")
 implement fmt.Debug for RawValue {
-    func fmt(&self, f: &mut fmt.Formatter) -> fmt.Result { write(f, "RawValue({})", self.get()) }
+    func fmt(&self, f: &mut fmt.Formatter) raises fmt.Error { write(f, "RawValue({})", self.get())? }
 }
 
 @cfg(feature = "rawValue")
 implement Serialize for RawValue {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> CoreResult<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var state = serializer.serializeStruct(RAW_VALUE_TOKEN, 1)?
         state.serializeField(RAW_VALUE_TOKEN, self.get())?
-        state.end()
+        state.end()?
     }
 }
 
@@ -94,26 +93,26 @@ struct BorrowedRawVisitor
 implement<de> Visitor<de> for BorrowedRawVisitor {
     type Value = &de RawValue
 
-    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result {
-        f.writeStr("any valid JSON value")
+    func expecting(&self, f: &mut fmt.Formatter) raises fmt.Error {
+        f.writeStr("any valid JSON value")?
     }
 
-    func visitMap<A: MapAccess<de>>(self, var map: A) -> CoreResult<&de RawValue, A.Error> {
+    func visitMap<A: MapAccess<de>>(self, var map: A) raises A.Error -> &de RawValue {
         let key: Option<String> = map.nextKey()?
         match key {
             Some(k) if k.asStr() == RAW_VALUE_TOKEN => {
                 let s: &de string = map.nextValue()?
-                Ok(RawValue.fromBorrowedStrUnchecked(s))
+                RawValue.fromBorrowedStrUnchecked(s)
             }
-            _ => Err(DeError.custom("invalid raw value"))
+            _ => raise DeError.custom("invalid raw value")
         }
     }
 }
 
 @cfg(feature = "rawValue")
 implement<de> Deserialize<de> for &de RawValue {
-    func deserialize<D: SerialDeserializer<de>>(deserializer: D) -> CoreResult<&de RawValue, D.Error> {
-        deserializer.deserializeStruct(RAW_VALUE_TOKEN, &[RAW_VALUE_TOKEN], BorrowedRawVisitor)
+    func deserialize<D: SerialDeserializer<de>>(deserializer: D) raises D.Error -> &de RawValue {
+        deserializer.deserializeStruct(RAW_VALUE_TOKEN, &[RAW_VALUE_TOKEN], BorrowedRawVisitor)?
     }
 }
 
@@ -124,35 +123,35 @@ struct BoxedRawVisitor
 implement<de> Visitor<de> for BoxedRawVisitor {
     type Value = Box<RawValue>
 
-    func expecting(&self, f: &mut fmt.Formatter) -> fmt.Result {
-        f.writeStr("any valid JSON value")
+    func expecting(&self, f: &mut fmt.Formatter) raises fmt.Error {
+        f.writeStr("any valid JSON value")?
     }
 
-    func visitMap<A: MapAccess<de>>(self, var map: A) -> CoreResult<Box<RawValue>, A.Error> {
+    func visitMap<A: MapAccess<de>>(self, var map: A) raises A.Error -> Box<RawValue> {
         let key: Option<String> = map.nextKey()?
         match key {
             Some(k) if k.asStr() == RAW_VALUE_TOKEN => {
                 let s: String = map.nextValue()?
-                Ok(RawValue.fromBoxedStrUnchecked(s.intoBoxedStr()))
+                RawValue.fromBoxedStrUnchecked(s.intoBoxedStr())
             }
-            _ => Err(DeError.custom("invalid raw value"))
+            _ => raise DeError.custom("invalid raw value")
         }
     }
 }
 
 @cfg(feature = "rawValue")
 implement<de> Deserialize<de> for Box<RawValue> {
-    func deserialize<D: SerialDeserializer<de>>(deserializer: D) -> CoreResult<Box<RawValue>, D.Error> {
-        deserializer.deserializeStruct(RAW_VALUE_TOKEN, &[RAW_VALUE_TOKEN], BoxedRawVisitor)
+    func deserialize<D: SerialDeserializer<de>>(deserializer: D) raises D.Error -> Box<RawValue> {
+        deserializer.deserializeStruct(RAW_VALUE_TOKEN, &[RAW_VALUE_TOKEN], BoxedRawVisitor)?
     }
 }
 
 /// Serializes `value` directly into a `Box<RawValue>`.
 @cfg(feature = "rawValue")
-public func toRawValue<T: ?Sized + Serialize>(value: &T) -> Result<Box<RawValue>> {
+public func toRawValue<T: ?Sized + Serialize>(value: &T) raises Error -> Box<RawValue> {
     var out: Vec<uint8> = Vec.withCapacity(128)
     var ser = JsonSerializer.new(&mut out)
     value.serialize(&mut ser)?
     let text = unsafe { String.fromUtf8Unchecked(out) }
-    Ok(RawValue.fromBoxedStrUnchecked(text.intoBoxedStr()))
+    RawValue.fromBoxedStrUnchecked(text.intoBoxedStr())
 }

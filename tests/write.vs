@@ -85,23 +85,23 @@ func enumsToText() {
 struct Unsized
 
 implement Serialize for Unsized {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> Result<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var map = serializer.serializeMap(None)?
         map.serializeEntry("empty", &UnsizedSeq(0))?
         map.serializeEntry("two", &UnsizedSeq(2))?
-        map.end()
+        map.end()?
     }
 }
 
 struct UnsizedSeq(int32)
 
 implement Serialize for UnsizedSeq {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> Result<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var seq = serializer.serializeSeq(None)?
         for i in 0..self.0 {
             seq.serializeElement(&i)?
         }
-        seq.end()
+        seq.end()?
     }
 }
 
@@ -130,10 +130,10 @@ func keysToText() {
 struct FloatKey(float64)
 
 implement Serialize for FloatKey {
-    func serialize<S: SerialSerializer>(&self, serializer: S) -> Result<S.Ok, S.Error> {
+    func serialize<S: SerialSerializer>(&self, serializer: S) raises S.Error -> S.Ok {
         var map = serializer.serializeMap(Some(1))?
         map.serializeEntry(&self.0, "x")?
-        map.end()
+        map.end()?
     }
 }
 
@@ -165,15 +165,15 @@ func customIndent() {
 struct SmallWriter(uint)
 
 implement io.BlockingWriter for SmallWriter {
-    func writeBlocking(&mut self, buf: &[uint8]) -> io.Result<uint> {
+    func writeBlocking(&mut self, buf: &[uint8]) raises io.Error -> uint {
         if self.0 == 0 {
-            return Err(io.Error.from(io.ErrorKind.WriteZero))
+            raise io.Error.from(io.ErrorKind.WriteZero)
         }
         let n = buf.len().min(self.0)
         self.0 -= n
-        Ok(n)
+        n
     }
-    func flushBlocking(&mut self) -> io.Result<()> { Ok(()) }
+    func flushBlocking(&mut self) raises io.Error {}
 }
 
 @test

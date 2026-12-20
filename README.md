@@ -35,12 +35,11 @@ struct User {
     roles: Vec<string>
 }
 
-func main() -> json.Result<()> {
+func main() raises json.Error {
     let raw = "{\"id\": 7, \"name\": \"Ada\", \"roles\": [\"admin\", \"dev\"]}"
     let user: User = fromStr(raw)?
     println("compact: {}", toString(&user)?)
     println("pretty:\n{}", toStringPretty(&user)?)
-    Ok(())
 }
 ```
 
@@ -69,7 +68,7 @@ Build or inspect untyped JSON documents directly with `json.Value` and the `json
 import "json"
 import { fromStr, toString, Value } from "json"
 
-func main() -> json.Result<()> {
+func main() raises json.Error {
     let model = "vertex-1"
     let payload = json.value({
         "model": model,
@@ -83,7 +82,6 @@ func main() -> json.Result<()> {
     let encoded = toString(&payload)?
     let parsed: Value = fromStr(encoded.asStr())?
     println("model = {}", parsed["model"].asStr().unwrapOr(""))
-    Ok(())
 }
 ```
 
@@ -95,11 +93,10 @@ Keep part of a JSON payload unparsed or embed pre-serialized JSON without re-par
 import { fromStr, toString, RawValue } from "json"
 import { Box } from "boxed"
 
-func main() -> json.Result<()> {
+func main() raises json.Error {
     let raw: Box<RawValue> = fromStr("{\"a\": 1, \"b\": [2, 3]}")?
     println("verbatim: {}", raw.get())
     println("re-emitted: {}", toString(&raw)?)
-    Ok(())
 }
 ```
 
